@@ -1,11 +1,9 @@
-use crate::protocols::{
-    screencopy::ScreencopyController, session_lock::SessionLockController,
-};
+use crate::protocols::{screencopy::ScreencopyController, session_lock::SessionLockController};
 use anyhow::Result;
 use calloop::{LoopHandle, LoopSignal};
 use caustic_common::{
-    ipc::OutputSnapshot, protocol::VrrMode, CausticConfig, LayoutMode, ShaderUniforms,
-    SnapshotState, WorkspaceId,
+    ipc::OutputSnapshot, protocol::VrrMode, protocol::WindowSnapshot, CausticConfig, LayoutMode,
+    ShaderUniforms, SnapshotState, WorkspaceId,
 };
 use smithay::{
     desktop::{Space, Window},
@@ -14,17 +12,19 @@ use smithay::{
     reexports::wayland_server::{Display, DisplayHandle},
     utils::{Logical, Point},
     wayland::{
-        compositor::CompositorState,
+        compositor::{with_states, CompositorState},
+        dmabuf::{DmabufGlobal, DmabufState},
         fractional_scale::FractionalScaleManagerState,
         output::OutputManagerState,
         selection::data_device::DataDeviceState,
         session_lock::SessionLockManagerState,
         shell::{
             wlr_layer::WlrLayerShellState,
-            xdg::{decoration::XdgDecorationState, XdgShellState},
+            xdg::{decoration::XdgDecorationState, XdgShellState, XdgToplevelSurfaceData},
         },
         shm::ShmState,
         socket::ListeningSocketSource,
+        viewporter::ViewporterState,
     },
 };
 use std::time::Instant;
@@ -53,6 +53,11 @@ pub struct CausticState {
     pub output_manager_state: OutputManagerState,
     #[allow(dead_code)]
     pub fractional_scale_state: FractionalScaleManagerState,
+    #[allow(dead_code)]
+    pub viewporter_state: ViewporterState,
+    pub dmabuf_state: DmabufState,
+    #[allow(dead_code)]
+    pub dmabuf_global: Option<DmabufGlobal>,
     pub session_lock_state: SessionLockManagerState,
     pub data_device_state: DataDeviceState,
     pub shm_state: ShmState,
@@ -82,6 +87,8 @@ impl CausticState {
         let xdg_decoration_state = XdgDecorationState::new::<Self>(&display_handle);
         let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&display_handle);
         let fractional_scale_state = FractionalScaleManagerState::new::<Self>(&display_handle);
+        let viewporter_state = ViewporterState::new::<Self>(&display_handle);
+        let dmabuf_state = DmabufState::new();
         let session_lock_state = SessionLockManagerState::new::<Self, _>(&display_handle, |_| true);
         let data_device_state = DataDeviceState::new::<Self>(&display_handle);
         let shm_state = ShmState::new::<Self>(&display_handle, vec![]);
@@ -113,6 +120,9 @@ impl CausticState {
             xdg_decoration_state,
             output_manager_state,
             fractional_scale_state,
+            viewporter_state,
+            dmabuf_state,
+            dmabuf_global: None,
             session_lock_state,
             data_device_state,
             shm_state,
@@ -134,23 +144,76 @@ impl CausticState {
         let socket_name = source.socket_name().to_string_lossy().into_owned();
         self.loop_handle
             .insert_source(source, |client_stream, _, state| {
-                let _ = state.display_handle.insert_client(
-                    client_stream,
-                    std::sync::Arc::new(ClientState::default()),
-                );
+                let _ = state
+                    .display_handle
+                    .insert_client(client_stream, std::sync::Arc::new(ClientState::default()));
             })
             .map_err(|e| anyhow::anyhow!("Wayland socket insert_source: {}", e.error))?;
         Ok(socket_name)
     }
 
+    /// Окно, которому сейчас отдан фокус клавиатуры.
+    pub fn is_focused(&self, window: &Window) -> bool {
+        let Some(focus) = self.seat.get_keyboard().and_then(|k| k.current_focus()) else {
+            return false;
+        };
+        window.toplevel().is_some_and(|t| t.wl_surface() == &focus)
+    }
+
+    /// (app_id, title) окна из xdg-toplevel.
+    fn window_identity(window: &Window) -> (String, String) {
+        window
+            .toplevel()
+            .map(|t| {
+                with_states(t.wl_surface(), |states| {
+                    states
+                        .data_map
+                        .get::<XdgToplevelSurfaceData>()
+                        .and_then(|d| d.lock().ok())
+                        .map(|a| {
+                            (
+                                a.app_id.clone().unwrap_or_default(),
+                                a.title.clone().unwrap_or_default(),
+                            )
+                        })
+                        .unwrap_or_default()
+                })
+            })
+            .unwrap_or_default()
+    }
+
     pub fn snapshot(&self) -> SnapshotState {
+        let windows: Vec<WindowSnapshot> = self
+            .space
+            .elements()
+            .enumerate()
+            .map(|(i, w)| {
+                let (app_id, title) = Self::window_identity(w);
+                let g = self.space.element_geometry(w).unwrap_or_default();
+                WindowSnapshot {
+                    id: i as u64,
+                    app_id,
+                    title,
+                    workspace: self.active_workspace,
+                    floating: self.layout_mode == LayoutMode::Floating,
+                    focused: self.is_focused(w),
+                    geometry: [g.loc.x, g.loc.y, g.size.w, g.size.h],
+                }
+            })
+            .collect();
+        let focused_title = windows
+            .iter()
+            .find(|w| w.focused)
+            .map(|w| w.title.clone())
+            .filter(|t| !t.is_empty());
+
         SnapshotState {
             active_workspace: self.active_workspace,
             layout: self.layout_mode,
             xkb_layout: self.active_xkb_layout.clone(),
             locked: self.lock_controller.is_locked(),
             screencasting: self.screencopy.is_recording(),
-            focused_title: None,
+            focused_title,
             outputs: self
                 .outputs
                 .iter()
@@ -168,13 +231,13 @@ impl CausticState {
                     id,
                     active: id == self.active_workspace,
                     window_count: if id == self.active_workspace {
-                        self.space.elements().count()
+                        windows.len()
                     } else {
                         0
                     },
                 })
                 .collect(),
-            windows: vec![],
+            windows,
             shaders: ShaderUniforms {
                 corner_radius: self.config.appearance.corner_radius,
                 blur_radius: self.config.shaders.blur_radius,

@@ -15,7 +15,11 @@ pub async fn fetch_snapshot() -> Result<SnapshotState> {
 
 pub fn send_workspace(id: u8) -> Result<()> {
     let mut stream = UnixStream::connect(default_socket_path())?;
-    IpcFrame::write_message(&mut stream, &IpcRequest::SwitchWorkspace(id), IpcCodec::Bincode)?;
+    IpcFrame::write_message(
+        &mut stream,
+        &IpcRequest::SwitchWorkspace(id),
+        IpcCodec::Bincode,
+    )?;
     Ok(())
 }
 

@@ -22,6 +22,7 @@ accent_color = "#38BDF8"
 active_border = "#38BDF8"
 inactive_border = "#242B38"
 caustic_speed = 1.0
+caustic_intensity = 1.0 # яркость линий каустики на фоне (0.0 — выключено)
 
 [shaders]
 # OpenGL ES 3.0 (glow) — Живая каустика + Dual-Kawase blur + SDF corners + specular rim
@@ -68,7 +69,7 @@ accel_profile = "flat"
 
 [shell]
 bar_height = 38
-dock_height = 56
+dock_height = 64 # высота капсулы дока; bar_height/dock_height применяются после перезапуска caustic-shell
 dock_auto_hide = false
 pipewire_step = 5
 

@@ -9,16 +9,10 @@ use smithay::{
             AbsolutePositionEvent, Axis, ButtonState, Event as _, InputEvent, KeyboardKeyEvent,
             PointerAxisEvent, PointerButtonEvent,
         },
-        renderer::{
-            glow::GlowRenderer,
-            utils::draw_render_elements,
-            Frame, Renderer,
-        },
+        renderer::{glow::GlowRenderer, utils::draw_render_elements, Frame, ImportDma, Renderer},
         winit::{self, WinitEvent},
     },
-    desktop::{
-        layer_map_for_output, space::space_render_elements, WindowSurfaceType,
-    },
+    desktop::{layer_map_for_output, space::space_render_elements, WindowSurfaceType},
     input::{
         keyboard::FilterResult,
         pointer::{AxisFrame, ButtonEvent, MotionEvent},
@@ -54,14 +48,14 @@ pub fn init_winit_backend(
         },
     );
 
-    let scale = state
-        .config
-        .outputs
-        .first()
-        .map(|o| o.scale)
-        .unwrap_or(1.0);
+    let scale = state.config.outputs.first().map(|o| o.scale).unwrap_or(1.0);
 
     output.create_global::<CausticState>(&state.display_handle);
+    let dmabuf_formats = backend.renderer().dmabuf_formats();
+    let dmabuf_global = state
+        .dmabuf_state
+        .create_global::<CausticState>(&state.display_handle, dmabuf_formats);
+    state.dmabuf_global = Some(dmabuf_global);
     output.change_current_state(
         Some(mode),
         Some(Transform::Flipped180),
@@ -150,8 +144,10 @@ pub fn init_winit_backend(
                     if event.state() == ButtonState::Pressed {
                         let pos = comp_state.pointer_location;
                         if let Some((surf, _)) = surface_under(comp_state, &output, pos) {
-                            if let Some((win, _)) =
-                                comp_state.space.element_under(pos).map(|(w, l)| (w.clone(), l))
+                            if let Some((win, _)) = comp_state
+                                .space
+                                .element_under(pos)
+                                .map(|(w, l)| (w.clone(), l))
                             {
                                 comp_state.space.raise_element(&win, true);
                             }
@@ -224,28 +220,44 @@ pub fn init_winit_backend(
                     0.0
                 };
                 let scale_f = output.current_scale().fractional_scale() as f32;
-                let win_shadows: Vec<(f32, f32, f32, f32)> = comp_state
+                let win_shadows: Vec<(f32, f32, f32, f32, bool)> = comp_state
                     .space
                     .elements()
-                    .filter_map(|w| comp_state.space.element_geometry(w))
-                    .map(|g| {
+                    .filter_map(|w| {
+                        comp_state
+                            .space
+                            .element_geometry(w)
+                            .map(|g| (g, comp_state.is_focused(w)))
+                    })
+                    .map(|(g, focused)| {
                         (
                             g.loc.x as f32 * scale_f,
                             g.loc.y as f32 * scale_f,
                             g.size.w as f32 * scale_f,
                             g.size.h as f32 * scale_f,
+                            focused,
                         )
                     })
                     .collect();
                 let radius = comp_state.config.appearance.corner_radius * scale_f;
                 let elevation = comp_state.config.shaders.shadow_elevation * scale_f;
+                let intensity = comp_state.config.appearance.caustic_intensity;
+                let border_width = comp_state.config.appearance.border_width * scale_f;
+                let active_border = parse_hex_rgba(
+                    &comp_state.config.appearance.active_border,
+                    [0.22, 0.74, 0.97, 1.0],
+                );
+                let inactive_border = parse_hex_rgba(
+                    &comp_state.config.appearance.inactive_border,
+                    [0.14, 0.17, 0.22, 1.0],
+                );
 
                 if let Some(ref pipeline) = shaders {
                     let _ = backend.renderer().with_context(|gl| unsafe {
                         pipeline.draw_caustic_background(
-                            gl, size.w, size.h, time_sec, accent, light_mix,
+                            gl, size.w, size.h, time_sec, accent, light_mix, intensity,
                         );
-                        for (wx, wy, ww, wh) in &win_shadows {
+                        for (wx, wy, ww, wh, focused) in &win_shadows {
                             pipeline.draw_window_shadow(
                                 gl,
                                 size.w as f32,
@@ -257,16 +269,33 @@ pub fn init_winit_backend(
                                 radius,
                                 elevation,
                             );
+                            pipeline.draw_window_border(
+                                gl,
+                                size.w as f32,
+                                size.h as f32,
+                                *wx,
+                                *wy,
+                                *ww,
+                                *wh,
+                                border_width,
+                                if *focused {
+                                    active_border
+                                } else {
+                                    inactive_border
+                                },
+                            );
                         }
                     });
                 }
 
                 let damage = Rectangle::from_size(size);
+                let output_scale = output.current_scale().fractional_scale();
                 if let Ok(elements) =
                     space_render_elements(backend.renderer(), [&comp_state.space], &output, 1.0)
                 {
                     if let Ok(mut frame) = backend.renderer().render(size, Transform::Flipped180) {
-                        let _ = draw_render_elements(&mut frame, 1.0, &elements, &[damage]);
+                        let _ =
+                            draw_render_elements(&mut frame, output_scale, &elements, &[damage]);
                         let _ = frame.finish();
                     }
                 }
@@ -342,6 +371,20 @@ fn surface_under(
         }
     }
     None
+}
+
+fn parse_hex_rgba(hex: &str, fallback: [f32; 4]) -> [f32; 4] {
+    let t = hex.trim_start_matches('#');
+    let byte = |i: usize| u8::from_str_radix(t.get(i..i + 2)?, 16).ok();
+    match (byte(0), byte(2), byte(4)) {
+        (Some(r), Some(g), Some(b)) => [
+            r as f32 / 255.0,
+            g as f32 / 255.0,
+            b as f32 / 255.0,
+            byte(6).map(|a| a as f32 / 255.0).unwrap_or(1.0),
+        ],
+        _ => fallback,
+    }
 }
 
 fn parse_hex_rgb(hex: &str) -> [f32; 3] {

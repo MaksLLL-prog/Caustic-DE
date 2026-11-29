@@ -1,111 +1,247 @@
+use crate::ui::icons::{self, IconKind};
+use crate::ui::{
+    Theme, DOCK_INDICATOR_GAP, DOCK_INDICATOR_H, DOCK_INNER_PAD_BOTTOM, DOCK_INNER_PAD_TOP,
+    DOCK_INNER_PAD_X, DOCK_SHADOW_PAD_BOTTOM, DOCK_SHADOW_PAD_TOP, DOCK_SHADOW_PAD_X, TILE_GAP,
+};
 use crate::Message;
 use caustic_common::SnapshotState;
-use iced::widget::{button, container, row, text};
+use iced::widget::{button, column, container, row, text, tooltip, Space};
 use iced::{Alignment, Border, Color, Element, Length, Shadow, Vector};
 
 struct DockItem {
-    label: &'static str,
+    icon: IconKind,
     cmd: &'static str,
-    bg: Color,
-    fg: Color,
+    label: &'static str,
+    /// app_id окон, относящихся к этому пункту (без учёта регистра)
+    app_ids: &'static [&'static str],
+    /// подстрока заголовка окна (для TUI-программ, запущенных внутри терминала)
+    title_hint: Option<&'static str>,
+    separator_before: bool,
 }
 
 const ITEMS: [DockItem; 6] = [
     DockItem {
-        label: "FLD",
+        icon: IconKind::Folder,
         cmd: "thunar",
-        bg: Color::from_rgb(0.38, 0.72, 0.96),
-        fg: Color::from_rgb(0.04, 0.07, 0.12),
+        label: "Файлы",
+        app_ids: &["thunar"],
+        title_hint: None,
+        separator_before: false,
     },
     DockItem {
-        label: "NOT",
+        icon: IconKind::Notes,
         cmd: "mousepad",
-        bg: Color::from_rgb(0.98, 0.80, 0.24),
-        fg: Color::from_rgb(0.08, 0.06, 0.02),
+        label: "Заметки",
+        app_ids: &["mousepad"],
+        title_hint: None,
+        separator_before: false,
     },
     DockItem {
-        label: ">_",
+        icon: IconKind::Terminal,
         cmd: "alacritty",
-        bg: Color::from_rgb(0.22, 0.80, 0.98),
-        fg: Color::from_rgb(0.03, 0.08, 0.12),
+        label: "Терминал",
+        app_ids: &["alacritty"],
+        title_hint: None,
+        separator_before: false,
     },
     DockItem {
-        label: "SYS",
+        icon: IconKind::Monitor,
         cmd: "btop",
-        bg: Color::from_rgb(0.24, 0.84, 0.56),
-        fg: Color::from_rgb(0.03, 0.10, 0.07),
+        label: "Системный монитор",
+        app_ids: &[],
+        title_hint: Some("btop"),
+        separator_before: false,
     },
     DockItem {
-        label: "CFG",
+        icon: IconKind::Settings,
         cmd: "alacritty -e nvim ~/.config/caustic/caustic.toml",
-        bg: Color::from_rgb(0.62, 0.68, 0.78),
-        fg: Color::from_rgb(0.05, 0.07, 0.10),
+        label: "Настройки",
+        app_ids: &[],
+        title_hint: Some("caustic.toml"),
+        separator_before: false,
     },
     DockItem {
-        label: "BIN",
+        icon: IconKind::Launcher,
         cmd: "fuzzel",
-        bg: Color::from_rgb(0.18, 0.22, 0.30),
-        fg: Color::from_rgb(0.82, 0.88, 0.95),
+        label: "Приложения",
+        app_ids: &["fuzzel"],
+        title_hint: None,
+        separator_before: true,
     },
 ];
 
-pub fn view<'a>(_snapshot: Option<&'a SnapshotState>) -> Element<'a, Message> {
-    let mut icons = row![].spacing(10).align_y(Alignment::Center);
+#[derive(Clone, Copy, PartialEq)]
+enum RunState {
+    Stopped,
+    Running,
+    Focused,
+}
+
+fn run_state(item: &DockItem, snapshot: Option<&SnapshotState>) -> RunState {
+    let Some(snap) = snapshot else {
+        return RunState::Stopped;
+    };
+    let mut state = RunState::Stopped;
+    for w in &snap.windows {
+        let by_id = item
+            .app_ids
+            .iter()
+            .any(|id| w.app_id.eq_ignore_ascii_case(id));
+        let by_title = item.title_hint.is_some_and(|h| w.title.contains(h));
+        if by_id || by_title {
+            if w.focused {
+                return RunState::Focused;
+            }
+            state = RunState::Running;
+        }
+    }
+    state
+}
+
+pub fn view<'a>(t: &'a Theme, snapshot: Option<&'a SnapshotState>) -> Element<'a, Message> {
+    let mut icons_row = row![].spacing(TILE_GAP).align_y(Alignment::Center);
+    let tile_r = t.r_tile();
 
     for item in ITEMS {
-        let bg = item.bg;
-        let fg = item.fg;
+        if item.separator_before {
+            icons_row = icons_row.push(
+                container(Space::new(Length::Fixed(1.0), Length::Fixed(t.tile * 0.66))).style(
+                    move |_| container::Style {
+                        background: Some(t.tint(0.12).into()),
+                        ..Default::default()
+                    },
+                ),
+            );
+        }
+
+        let state = run_state(&item, snapshot);
+        let active = state == RunState::Focused;
         let cmd = item.cmd.to_string();
-        icons = icons.push(
-            button(
-                container(text(item.label).size(13))
-                    .width(Length::Fixed(42.0))
-                    .height(Length::Fixed(42.0))
-                    .center_x(Length::Fill)
-                    .center_y(Length::Fill),
-            )
-            .padding(0)
-            .on_press(Message::SpawnApp(cmd))
-            .style(move |_, status| {
-                let hovered = matches!(status, button::Status::Hovered);
-                button::Style {
-                    background: Some(bg.into()),
-                    text_color: fg,
-                    border: Border {
-                        radius: 12.0.into(),
-                        width: if hovered { 1.5 } else { 1.0 },
-                        color: Color::from_rgba(1.0, 1.0, 1.0, if hovered { 0.45 } else { 0.18 }),
+
+        // Нейтральное стекло; акцент — только у приложения в фокусе.
+        let tile = button(
+            container(icons::view(
+                item.icon,
+                (t.tile * 0.5).round(),
+                if active { t.accent } else { t.text },
+            ))
+            .width(Length::Fixed(t.tile))
+            .height(Length::Fixed(t.tile))
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
+        )
+        .padding(0)
+        .on_press(Message::SpawnApp(cmd))
+        .style(move |_, status| {
+            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: Some(
+                    if hovered {
+                        t.tint(0.11)
+                    } else if active {
+                        t.accent_a(0.16)
+                    } else {
+                        t.tint(0.035)
+                    }
+                    .into(),
+                ),
+                text_color: t.text,
+                border: Border {
+                    radius: tile_r.into(),
+                    width: 1.0,
+                    color: if hovered {
+                        t.tint(0.28)
+                    } else if active {
+                        t.accent_a(0.40)
+                    } else {
+                        Color::TRANSPARENT
                     },
-                    shadow: Shadow {
-                        color: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
-                        offset: Vector::new(0.0, 4.0),
-                        blur_radius: 10.0,
-                    },
-                }
-            }),
+                },
+                shadow: Shadow::default(),
+            }
+        });
+
+        let tile = tooltip(
+            tile,
+            text(item.label).size(12).color(t.text),
+            tooltip::Position::Top,
+        )
+        .gap(6)
+        .padding(6)
+        .style(move |_| container::Style {
+            background: Some(t.tooltip_bg.into()),
+            text_color: Some(t.text),
+            border: Border {
+                radius: t.r_small().into(),
+                width: 1.0,
+                color: t.glass_border,
+            },
+            ..Default::default()
+        });
+
+        // Индикатор: запущено — короткий штрих, в фокусе — длинная акцентная полоска.
+        let indicator: Element<'a, Message> = if state != RunState::Stopped {
+            let (w, color) = if active {
+                (14.0, t.accent)
+            } else {
+                (5.0, t.text_muted)
+            };
+            container(Space::new(
+                Length::Fixed(w),
+                Length::Fixed(DOCK_INDICATOR_H),
+            ))
+            .style(move |_| container::Style {
+                background: Some(color.into()),
+                border: Border {
+                    radius: 2.0.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .into()
+        } else {
+            Space::new(Length::Fixed(14.0), Length::Fixed(DOCK_INDICATOR_H)).into()
+        };
+
+        icons_row = icons_row.push(
+            column![tile, indicator]
+                .spacing(DOCK_INDICATOR_GAP)
+                .align_x(Alignment::Center),
         );
     }
 
-    let dock_capsule = container(icons)
-        .padding([8, 12])
-        .style(|_| container::Style {
-            background: Some(Color::from_rgba8(13, 18, 28, 0.78).into()),
-            text_color: Some(Color::from_rgb8(230, 237, 243)),
+    let capsule_r = t.r_dock();
+    let dock_capsule = container(icons_row)
+        .padding(iced::Padding {
+            top: DOCK_INNER_PAD_TOP,
+            right: DOCK_INNER_PAD_X,
+            bottom: DOCK_INNER_PAD_BOTTOM,
+            left: DOCK_INNER_PAD_X,
+        })
+        .style(move |_| container::Style {
+            background: Some(t.glass_bg.into()),
+            text_color: Some(t.text),
             border: Border {
-                radius: 18.0.into(),
+                radius: capsule_r.into(),
                 width: 1.0,
-                color: Color::from_rgba(0.68, 0.86, 1.0, 0.20),
+                color: t.glass_border,
             },
             shadow: Shadow {
-                color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
-                offset: Vector::new(0.0, 8.0),
-                blur_radius: 22.0,
+                color: Color::from_rgba(0.0, 0.0, 0.0, if t.dark { 0.40 } else { 0.20 }),
+                offset: Vector::new(0.0, 4.0),
+                blur_radius: 12.0,
             },
         });
 
     container(dock_capsule)
         .width(Length::Fill)
         .height(Length::Fill)
+        .padding(iced::Padding {
+            top: DOCK_SHADOW_PAD_TOP,
+            right: DOCK_SHADOW_PAD_X,
+            bottom: DOCK_SHADOW_PAD_BOTTOM,
+            left: DOCK_SHADOW_PAD_X,
+        })
         .center_x(Length::Fill)
         .center_y(Length::Fill)
         .style(|_| container::Style {

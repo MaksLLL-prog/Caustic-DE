@@ -8,7 +8,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.3"
+version = "0.2.7"
 edition = "2021"
 license = "MIT"
 authors = ["Caustic DE Contributors"]
@@ -35,7 +35,7 @@ xkbcommon = { version = "0.8", features = ["wayland"] }
 pam = "0.7"
 
 # UI оболочки, системные сервисы, звук и screencast
-iced = { version = "0.13", features = ["tokio", "wgpu", "advanced"] }
+iced = { version = "0.13", features = ["tokio", "wgpu", "svg", "advanced"] }
 iced_layershell = "0.13"
 zbus = { version = "4.4", features = ["tokio"] }
 pipewire = "0.10"

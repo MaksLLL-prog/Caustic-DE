@@ -51,6 +51,9 @@ pub struct AppearanceConfig {
     pub inactive_border: String,
     #[serde(default = "default_caustic_speed")]
     pub caustic_speed: f32,
+    /// Яркость линий каустики на фоне (1.0 — по умолчанию, 0.0 — без каустики).
+    #[serde(default = "default_caustic_speed")]
+    pub caustic_intensity: f32,
     #[serde(default)]
     pub wallpaper: String,
 }
@@ -145,22 +148,23 @@ impl ConfigWatcher {
         let shared_ref = Arc::clone(&shared);
         let watched_path = path.clone();
 
-        let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-            if let Ok(event) = res {
-                if matches!(event.kind, EventKind::Modify(_) | EventKind::Create(_)) {
-                    match CausticConfig::load_from_file(&watched_path) {
-                        Ok(next_cfg) => {
-                            if let Ok(mut guard) = shared_ref.write() {
-                                *guard = next_cfg.clone();
+        let mut watcher =
+            notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+                if let Ok(event) = res {
+                    if matches!(event.kind, EventKind::Modify(_) | EventKind::Create(_)) {
+                        match CausticConfig::load_from_file(&watched_path) {
+                            Ok(next_cfg) => {
+                                if let Ok(mut guard) = shared_ref.write() {
+                                    *guard = next_cfg.clone();
+                                }
+                                info!("Конфиг горячо перезагружен");
+                                on_reload(&next_cfg);
                             }
-                            info!("Конфиг горячо перезагружен");
-                            on_reload(&next_cfg);
+                            Err(err) => warn!("Ошибка при hot-reload конфига: {err:#}"),
                         }
-                        Err(err) => warn!("Ошибка при hot-reload конфига: {err:#}"),
                     }
                 }
-            }
-        })?;
+            })?;
 
         let parent = path.parent().unwrap_or_else(|| Path::new("."));
         watcher.watch(parent, RecursiveMode::NonRecursive)?;

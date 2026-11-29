@@ -98,7 +98,9 @@ fn handle_request(state: &mut CausticState, req: IpcRequest) -> IpcResponse {
         }
         IpcRequest::UnlockWithPassword(password) => {
             let user = std::env::var("USER").unwrap_or_else(|_| "arch".to_string());
-            let unlocked = state.lock_controller.verify_pam_and_unlock(&user, &password);
+            let unlocked = state
+                .lock_controller
+                .verify_pam_and_unlock(&user, &password);
             IpcResponse::UnlockResult { unlocked }
         }
         IpcRequest::UpdateShader(uniforms) => {

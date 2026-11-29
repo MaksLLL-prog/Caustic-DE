@@ -74,8 +74,14 @@ pub enum IpcResponse {
     Ok,
     State(SnapshotState),
     Event(SnapshotState),
-    ScreenshotSaved { path: String, width: u32, height: u32 },
-    UnlockResult { unlocked: bool },
+    ScreenshotSaved {
+        path: String,
+        width: u32,
+        height: u32,
+    },
+    UnlockResult {
+        unlocked: bool,
+    },
     Error(String),
 }
 

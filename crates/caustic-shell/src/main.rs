@@ -14,10 +14,11 @@ use iced_layershell::to_layer_message;
 fn main() -> Result<()> {
     tracing_subscriber::fmt().init();
 
+    let theme = ui::Theme::load();
     let settings = MainSettings {
         layer_settings: LayerShellSettings {
-            size: Some((0, 44)),
-            exclusive_zone: 44,
+            size: Some((0, theme.bar_surface_h())),
+            exclusive_zone: theme.bar_exclusive(),
             anchor: Anchor::Top | Anchor::Left | Anchor::Right,
             layer: Layer::Top,
             start_mode: StartMode::Active,
@@ -42,9 +43,9 @@ fn main() -> Result<()> {
 
 struct CausticShell {
     snapshot: Option<SnapshotState>,
-    volume_pct: u8,
-    wifi_ssid: String,
-    battery_pct: u8,
+    sys: services::sysinfo::SysInfo,
+    theme: ui::Theme,
+    config_mtime: Option<std::time::SystemTime>,
     clock_label: String,
     dock_id: Option<Id>,
 }
@@ -60,18 +61,20 @@ pub enum Message {
     SpawnApp(String),
     Tick,
     SnapshotLoaded(SnapshotState, String),
+    SysInfoLoaded(services::sysinfo::SysInfo),
 }
 
 impl CausticShell {
     fn boot() -> (Self, Task<Message>) {
+        let theme = ui::Theme::load();
         let dock_id = Id::unique();
         let spawn_dock = Task::done(Message::NewLayerShell {
             settings: NewLayerShellSettings {
-                size: Some((380, 64)),
-                exclusive_zone: Some(74),
+                size: Some((theme.dock_surface_w(), theme.dock_surface_h())),
+                exclusive_zone: Some(theme.dock_exclusive()),
                 anchor: Anchor::Bottom,
                 layer: Layer::Top,
-                margin: Some((0, 0, 10, 0)),
+                margin: Some((0, 0, 0, 0)),
                 keyboard_interactivity: KeyboardInteractivity::None,
                 use_last_output: false,
                 ..Default::default()
@@ -85,13 +88,17 @@ impl CausticShell {
         (
             Self {
                 snapshot: None,
-                volume_pct: 68,
-                wifi_ssid: "Arch-5GHz".to_string(),
-                battery_pct: 92,
+                sys: Default::default(),
+                theme,
+                config_mtime: config_mtime(),
                 clock_label: read_clock_label(),
                 dock_id: Some(dock_id),
             },
-            Task::batch([spawn_dock, initial_fetch]),
+            Task::batch([
+                spawn_dock,
+                initial_fetch,
+                Task::perform(services::sysinfo::read(), Message::SysInfoLoaded),
+            ]),
         )
     }
 
@@ -102,12 +109,26 @@ impl CausticShell {
     fn style(&self, _theme: &iced::Theme) -> iced_layershell::Appearance {
         iced_layershell::Appearance {
             background_color: Color::TRANSPARENT,
-            text_color: Color::from_rgb8(230, 237, 243),
+            text_color: self.theme.text,
         }
     }
 
     fn subscription(&self) -> Subscription<Message> {
         iced::time::every(std::time::Duration::from_secs(2)).map(|_| Message::Tick)
+    }
+
+    /// Горячая перезагрузка оформления из caustic.toml. Размеры поверхностей (bar_height,
+    /// dock_height) заданы при старте, поэтому их смена применяется после перезапуска оболочки.
+    fn reload_theme_if_changed(&mut self) {
+        let mtime = config_mtime();
+        if mtime == self.config_mtime {
+            return;
+        }
+        self.config_mtime = mtime;
+        let mut next = ui::Theme::load();
+        next.bar_h = self.theme.bar_h;
+        next.tile = self.theme.tile;
+        self.theme = next;
     }
 
     fn remove_id(&mut self, id: Id) {
@@ -135,7 +156,10 @@ impl CausticShell {
                 Task::none()
             }
             Message::SetVolume(vol) => {
-                self.volume_pct = vol;
+                self.sys.volume = Some(services::sysinfo::Volume {
+                    pct: vol,
+                    muted: false,
+                });
                 services::audio::set_default_sink_volume(vol);
                 Task::none()
             }
@@ -143,9 +167,19 @@ impl CausticShell {
                 let _ = ipc_client::spawn_app(&cmd);
                 Task::none()
             }
-            Message::Tick => Task::perform(fetch_state_and_clock(), |(snap, clock)| {
-                Message::SnapshotLoaded(snap, clock)
-            }),
+            Message::Tick => {
+                self.reload_theme_if_changed();
+                Task::batch([
+                    Task::perform(fetch_state_and_clock(), |(snap, clock)| {
+                        Message::SnapshotLoaded(snap, clock)
+                    }),
+                    Task::perform(services::sysinfo::read(), Message::SysInfoLoaded),
+                ])
+            }
+            Message::SysInfoLoaded(info) => {
+                self.sys = info;
+                Task::none()
+            }
             Message::SnapshotLoaded(snap, clock) => {
                 self.snapshot = Some(snap);
                 self.clock_label = clock;
@@ -157,16 +191,21 @@ impl CausticShell {
 
     fn view(&self, id: Id) -> Element<'_, Message> {
         if self.dock_id == Some(id) {
-            return ui::dock::view(self.snapshot.as_ref());
+            return ui::dock::view(&self.theme, self.snapshot.as_ref());
         }
         ui::topbar::view(
+            &self.theme,
             self.snapshot.as_ref(),
-            self.volume_pct,
-            &self.wifi_ssid,
-            self.battery_pct,
+            &self.sys,
             &self.clock_label,
         )
     }
+}
+
+fn config_mtime() -> Option<std::time::SystemTime> {
+    std::fs::metadata(caustic_common::CausticConfig::default_path())
+        .and_then(|m| m.modified())
+        .ok()
 }
 
 async fn fetch_state_and_clock() -> (SnapshotState, String) {
@@ -176,15 +215,33 @@ async fn fetch_state_and_clock() -> (SnapshotState, String) {
     (snap, read_clock_label())
 }
 
+/// Дата на русском без зависимости от системной локали: берём числовые поля из `date`.
 fn read_clock_label() -> String {
+    const DAYS: [&str; 7] = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"];
+    const MONTHS: [&str; 12] = [
+        "янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек",
+    ];
+
     std::process::Command::new("date")
-        .arg("+%a, %d %b %H:%M")
+        .arg("+%w %d %m %H:%M")
         .output()
         .ok()
         .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "Arch Wayland".to_string())
+        .and_then(|raw| {
+            let mut it = raw.split_whitespace();
+            let wd: usize = it.next()?.parse().ok()?;
+            let day: u32 = it.next()?.parse().ok()?;
+            let month: usize = it.next()?.parse().ok()?;
+            let time = it.next()?;
+            Some(format!(
+                "{}, {} {} {}",
+                DAYS.get(wd)?,
+                day,
+                MONTHS.get(month.checked_sub(1)?)?,
+                time
+            ))
+        })
+        .unwrap_or_else(|| "Caustic".to_string())
 }
 
 fn default_snapshot() -> SnapshotState {

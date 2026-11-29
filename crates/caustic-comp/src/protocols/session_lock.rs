@@ -1,7 +1,9 @@
 use crate::state::CausticState;
 use smithay::{
     reexports::wayland_server::protocol::wl_output::WlOutput,
-    wayland::session_lock::{LockSurface, SessionLockHandler, SessionLockManagerState, SessionLocker},
+    wayland::session_lock::{
+        LockSurface, SessionLockHandler, SessionLockManagerState, SessionLocker,
+    },
 };
 use std::sync::{
     atomic::{AtomicBool, Ordering},

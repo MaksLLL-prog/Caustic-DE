@@ -6,6 +6,7 @@ uniform float u_time;
 uniform vec2 u_resolution;
 uniform vec3 u_accent;
 uniform float u_light_mix;
+uniform float u_intensity;
 
 out vec4 frag_color;
 
@@ -28,7 +29,16 @@ float caustic_layer(vec2 uv, float t) {
     }
     c /= 4.0;
     c = 1.17 - pow(c, 1.4);
-    return clamp(pow(abs(c), 7.5), 0.0, 1.0);
+    return clamp(pow(abs(c), 10.0), 0.0, 1.0);
+}
+
+// Треугольный шум ±1 LSB: убирает ступени (banding) на тёмном градиенте.
+float dither(vec2 p) {
+    vec2 q = fract(p * vec2(0.1031, 0.1030));
+    q += dot(q, q.yx + 33.33);
+    float a = fract((q.x + q.y) * q.x);
+    float b = fract((q.x + q.y) * q.y + 0.5);
+    return (a + b - 1.0) / 255.0;
 }
 
 void main() {
@@ -36,16 +46,19 @@ void main() {
     vec2 uv = (v_uv - 0.5) * aspect * 0.65 + 0.5;
     float t = u_time * 0.34;
     float caustics = clamp(
-        caustic_layer(uv + vec2(0.0, t * 0.04), t) * 0.68
-        + caustic_layer(uv * 1.32 - vec2(t * 0.03, 0.18), t * 0.85 + 2.1) * 0.45,
+        caustic_layer(uv + vec2(0.0, t * 0.04), t) * 1.0
+        + caustic_layer(uv * 1.32 - vec2(t * 0.03, 0.18), t * 0.85 + 2.1) * 0.65,
         0.0,
         1.0
     );
-    float radial = 1.0 - smoothstep(0.15, 0.95, length((v_uv - vec2(0.52, 0.44)) * aspect));
-    vec3 dark_col = mix(vec3(0.028, 0.038, 0.062), u_accent * 0.14 + vec3(0.03, 0.05, 0.09), radial)
+    caustics *= u_intensity;
+    float radial = 1.0 - smoothstep(0.25, 1.45, length((v_uv - vec2(0.52, 0.44)) * aspect));
+    vec3 dark_col = mix(vec3(0.045, 0.062, 0.098), u_accent * 0.14 + vec3(0.03, 0.05, 0.09), radial)
         + (u_accent * (caustics * 0.48) + vec3(0.75, 0.92, 1.0) * (pow(caustics, 2.2) * 0.28))
-        * (0.42 + 0.58 * radial);
+        * (0.68 + 0.32 * radial);
     vec3 light_col = mix(vec3(0.91, 0.945, 0.985), u_accent * 0.25 + vec3(0.84, 0.91, 0.98), radial * 0.55)
         + mix(u_accent, vec3(1.0), 0.45) * (caustics * 0.24);
-    frag_color = vec4(mix(dark_col, light_col, u_light_mix), 1.0);
+    vec3 col = mix(dark_col, light_col, u_light_mix);
+    col += dither(v_uv * u_resolution);
+    frag_color = vec4(clamp(col, 0.0, 1.0), 1.0);
 }

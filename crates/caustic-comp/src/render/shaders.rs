@@ -9,6 +9,7 @@ pub struct CausticShaderPipeline {
     pub blur_down_program: Program,
     pub blur_up_program: Program,
     pub shadow_program: Program,
+    pub border_program: Program,
     quad_vao: VertexArray,
     quad_vbo: Buffer,
 }
@@ -22,6 +23,7 @@ impl CausticShaderPipeline {
         let down_frag = include_str!("../../../../shaders/kawase_down.frag");
         let up_frag = include_str!("../../../../shaders/kawase_up.frag");
         let shadow_frag = include_str!("../../../../shaders/drop_shadow.frag");
+        let border_frag = include_str!("../../../../shaders/window_border.frag");
 
         // Единичный квад [0..1, 0..1]: (a_pos.x, a_pos.y, a_uv.x, a_uv.y)
         #[rustfmt::skip]
@@ -64,6 +66,7 @@ impl CausticShaderPipeline {
             blur_down_program: link_program(gl, vert, down_frag)?,
             blur_up_program: link_program(gl, vert, up_frag)?,
             shadow_program: link_program(gl, vert, shadow_frag)?,
+            border_program: link_program(gl, vert, border_frag)?,
             quad_vao,
             quad_vbo,
         })
@@ -77,6 +80,7 @@ impl CausticShaderPipeline {
         time_sec: f32,
         accent_rgb: [f32; 3],
         light_mix: f32,
+        intensity: f32,
     ) {
         let w = width.max(1) as f32;
         let h = height.max(1) as f32;
@@ -106,6 +110,9 @@ impl CausticShaderPipeline {
         }
         if let Some(loc) = gl.get_uniform_location(self.caustic_bg_program, "u_light_mix") {
             gl.uniform_1_f32(Some(&loc), light_mix);
+        }
+        if let Some(loc) = gl.get_uniform_location(self.caustic_bg_program, "u_intensity") {
+            gl.uniform_1_f32(Some(&loc), intensity);
         }
 
         gl.bind_vertex_array(Some(self.quad_vao));
@@ -151,6 +158,53 @@ impl CausticShaderPipeline {
         }
         if let Some(loc) = gl.get_uniform_location(self.shadow_program, "u_elevation") {
             gl.uniform_1_f32(Some(&loc), elevation);
+        }
+
+        gl.bind_vertex_array(Some(self.quad_vao));
+        gl.draw_arrays(glow::TRIANGLES, 0, 6);
+        gl.bind_vertex_array(None);
+        gl.use_program(None);
+    }
+
+    /// Рамка активного/неактивного окна. Рисуется снаружи окна (внутренний край — по границе
+    /// окна), поэтому окно её не перекрывает.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn draw_window_border(
+        &self,
+        gl: &Context,
+        screen_w: f32,
+        screen_h: f32,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        border_width: f32,
+        color: [f32; 4],
+    ) {
+        if border_width <= 0.1 || w <= 1.0 || h <= 1.0 {
+            return;
+        }
+        let sx = x - border_width;
+        let sy = y - border_width;
+        let sw = w + border_width * 2.0;
+        let sh = h + border_width * 2.0;
+        let proj = ortho_rect(sx, sy, sw, sh, screen_w.max(1.0), screen_h.max(1.0));
+
+        gl.enable(glow::BLEND);
+        gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+
+        gl.use_program(Some(self.border_program));
+        if let Some(loc) = gl.get_uniform_location(self.border_program, "u_projection") {
+            gl.uniform_matrix_4_f32_slice(Some(&loc), false, &proj);
+        }
+        if let Some(loc) = gl.get_uniform_location(self.border_program, "u_size") {
+            gl.uniform_2_f32(Some(&loc), sw, sh);
+        }
+        if let Some(loc) = gl.get_uniform_location(self.border_program, "u_border_width") {
+            gl.uniform_1_f32(Some(&loc), border_width);
+        }
+        if let Some(loc) = gl.get_uniform_location(self.border_program, "u_color") {
+            gl.uniform_4_f32(Some(&loc), color[0], color[1], color[2], color[3]);
         }
 
         gl.bind_vertex_array(Some(self.quad_vao));

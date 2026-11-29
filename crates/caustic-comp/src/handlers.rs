@@ -1,10 +1,12 @@
 use crate::state::{CausticState, ClientState};
 use smithay::{
-    backend::renderer::utils::on_commit_buffer_handler,
-    delegate_compositor, delegate_data_device, delegate_fractional_scale, delegate_layer_shell,
-    delegate_output, delegate_seat, delegate_session_lock, delegate_shm,
-    delegate_xdg_decoration, delegate_xdg_shell,
-    desktop::{layer_map_for_output, LayerSurface as DesktopLayerSurface, Window, WindowSurfaceType},
+    backend::{allocator::dmabuf::Dmabuf, renderer::utils::on_commit_buffer_handler},
+    delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_fractional_scale,
+    delegate_layer_shell, delegate_output, delegate_seat, delegate_session_lock, delegate_shm,
+    delegate_viewporter, delegate_xdg_decoration, delegate_xdg_shell,
+    desktop::{
+        layer_map_for_output, LayerSurface as DesktopLayerSurface, Window, WindowSurfaceType,
+    },
     input::{Seat, SeatHandler, SeatState},
     output::Output,
     reexports::{
@@ -15,6 +17,7 @@ use smithay::{
     wayland::{
         buffer::BufferHandler,
         compositor::{with_states, CompositorClientState, CompositorHandler, CompositorState},
+        dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
         output::OutputHandler,
         seat::WaylandFocus,
         selection::{
@@ -256,13 +259,7 @@ impl SeatHandler for CausticState {
 
 impl ClientDndGrabHandler for CausticState {}
 impl ServerDndGrabHandler for CausticState {
-    fn send(
-        &mut self,
-        _mime_type: String,
-        _fd: std::os::unix::io::OwnedFd,
-        _seat: Seat<Self>,
-    ) {
-    }
+    fn send(&mut self, _mime_type: String, _fd: std::os::unix::io::OwnedFd, _seat: Seat<Self>) {}
 }
 
 impl SelectionHandler for CausticState {
@@ -275,9 +272,26 @@ impl DataDeviceHandler for CausticState {
     }
 }
 
+impl DmabufHandler for CausticState {
+    fn dmabuf_state(&mut self) -> &mut DmabufState {
+        &mut self.dmabuf_state
+    }
+
+    fn dmabuf_imported(
+        &mut self,
+        _global: &DmabufGlobal,
+        _dmabuf: Dmabuf,
+        notifier: ImportNotifier,
+    ) {
+        let _ = notifier.successful::<CausticState>();
+    }
+}
+
 delegate_compositor!(CausticState);
 delegate_shm!(CausticState);
 delegate_output!(CausticState);
+delegate_viewporter!(CausticState);
+delegate_dmabuf!(CausticState);
 delegate_fractional_scale!(CausticState);
 delegate_session_lock!(CausticState);
 delegate_xdg_shell!(CausticState);

@@ -29,7 +29,10 @@ void main() {
     vec4 base = texture(u_tex, v_uv);
 
     float border_mask = smoothstep(-u_border_width - 0.75, -u_border_width + 0.5, dist);
-    float top_rim = pow(clamp(1.0 - v_uv.y * 4.5, 0.0, 1.0), 2.2) * u_specular;
+    // Высота блика задана в пикселях (через радиус), а не долей высоты окна:
+    // иначе у высоких окон блик растягивался на пол-окна.
+    float rim_height = max(u_radius * 1.5, 1.0);
+    float top_rim = pow(clamp(1.0 - v_pixel_pos.y / rim_height, 0.0, 1.0), 2.2) * u_specular;
     vec3 rim_color = vec3(0.56, 0.85, 1.0) * top_rim;
 
     vec3 composed = mix(base.rgb + rim_color, u_border_color.rgb, border_mask * u_border_color.a);

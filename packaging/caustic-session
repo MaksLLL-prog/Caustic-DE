@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=Caustic
+export MOZ_ENABLE_WAYLAND=1
+export QT_QPA_PLATFORM=wayland
+export GDK_BACKEND=wayland
+unset DISPLAY
+
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/caustic"
+if [ ! -f "${XDG_CONFIG_HOME:-$HOME/.config}/caustic/caustic.toml" ]; then
+    cp /etc/caustic/caustic.toml "${XDG_CONFIG_HOME:-$HOME/.config}/caustic/caustic.toml"
+fi
+
+export CAUSTIC_NO_AUTO_SHELL=1
+caustic-comp --backend udev &
+COMP_PID=$!
+
+# Ждём появления сокета Wayland и запускаем оболочку iced
+sleep 0.4
+caustic-shell &
+SHELL_PID=$!
+
+wait "$COMP_PID"
+kill "$SHELL_PID" 2>/dev/null || true

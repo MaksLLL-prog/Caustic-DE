@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Caustic DE
+Comment=Pure Wayland Desktop Environment in Rust
+Exec=/usr/bin/caustic-session
+Type=Application
+DesktopNames=Caustic

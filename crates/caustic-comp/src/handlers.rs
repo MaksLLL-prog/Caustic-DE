@@ -1,0 +1,287 @@
+use crate::state::{CausticState, ClientState};
+use smithay::{
+    backend::renderer::utils::on_commit_buffer_handler,
+    delegate_compositor, delegate_data_device, delegate_fractional_scale, delegate_layer_shell,
+    delegate_output, delegate_seat, delegate_session_lock, delegate_shm,
+    delegate_xdg_decoration, delegate_xdg_shell,
+    desktop::{layer_map_for_output, LayerSurface as DesktopLayerSurface, Window, WindowSurfaceType},
+    input::{Seat, SeatHandler, SeatState},
+    output::Output,
+    reexports::{
+        wayland_protocols::xdg::shell::server::xdg_toplevel,
+        wayland_server::{protocol::wl_surface::WlSurface, Resource},
+    },
+    utils::SERIAL_COUNTER,
+    wayland::{
+        buffer::BufferHandler,
+        compositor::{with_states, CompositorClientState, CompositorHandler, CompositorState},
+        output::OutputHandler,
+        seat::WaylandFocus,
+        selection::{
+            data_device::{
+                ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
+            },
+            SelectionHandler,
+        },
+        shell::{
+            wlr_layer::{
+                Layer, LayerSurface as WlrLayerSurface, LayerSurfaceData, WlrLayerShellHandler,
+                WlrLayerShellState,
+            },
+            xdg::{
+                decoration::XdgDecorationHandler, ToplevelSurface, XdgShellHandler, XdgShellState,
+            },
+        },
+        shm::{ShmHandler, ShmState},
+    },
+};
+
+impl CompositorHandler for CausticState {
+    fn compositor_state(&mut self) -> &mut CompositorState {
+        &mut self.compositor_state
+    }
+
+    fn client_compositor_state<'a>(
+        &self,
+        client: &'a smithay::reexports::wayland_server::Client,
+    ) -> &'a CompositorClientState {
+        &client.get_data::<ClientState>().unwrap().compositor_state
+    }
+
+    fn commit(&mut self, surface: &WlSurface) {
+        on_commit_buffer_handler::<Self>(surface);
+
+        let mut matched_window = None;
+        for window in self.space.elements() {
+            window.on_commit();
+            if window.wl_surface().as_deref() == Some(surface) {
+                matched_window = Some(window.clone());
+            }
+        }
+        if let Some(window) = matched_window {
+            if let Some(toplevel) = window.toplevel() {
+                if !toplevel.is_initial_configure_sent() {
+                    toplevel.send_configure();
+                }
+            }
+        }
+
+        for rt in &self.outputs {
+            let mut map = layer_map_for_output(&rt.output);
+            if let Some(layer) = map
+                .layer_for_surface(surface, WindowSurfaceType::TOPLEVEL)
+                .cloned()
+            {
+                map.arrange();
+                drop(map);
+                let initial_configure_sent = with_states(surface, |states| {
+                    states
+                        .data_map
+                        .get::<LayerSurfaceData>()
+                        .map(|d| d.lock().unwrap().initial_configure_sent)
+                })
+                .unwrap_or(true);
+                if !initial_configure_sent {
+                    layer.layer_surface().send_configure();
+                }
+                break;
+            }
+        }
+    }
+}
+
+impl BufferHandler for CausticState {
+    fn buffer_destroyed(
+        &mut self,
+        _buffer: &smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer,
+    ) {
+    }
+}
+
+impl ShmHandler for CausticState {
+    fn shm_state(&self) -> &ShmState {
+        &self.shm_state
+    }
+}
+
+impl OutputHandler for CausticState {}
+
+impl XdgShellHandler for CausticState {
+    fn xdg_shell_state(&mut self) -> &mut XdgShellState {
+        &mut self.xdg_shell_state
+    }
+
+    fn new_toplevel(&mut self, surface: ToplevelSurface) {
+        surface.with_pending_state(|state| {
+            state.states.set(xdg_toplevel::State::Activated);
+        });
+        surface.send_configure();
+
+        let idx = self.space.elements().count() as i32;
+        let x = 48 + (idx * 36) % 180;
+        let y = 64 + (idx * 28) % 140;
+        let wl = surface.wl_surface().clone();
+        let window = Window::new_wayland_window(surface);
+        self.space.map_element(window, (x, y), true);
+
+        if let Some(keyboard) = self.seat.get_keyboard() {
+            keyboard.set_focus(self, Some(wl), SERIAL_COUNTER.next_serial());
+        }
+    }
+
+    fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
+        let to_remove = self
+            .space
+            .elements()
+            .find(|w| w.toplevel() == Some(&surface))
+            .cloned();
+        if let Some(win) = to_remove {
+            self.space.unmap_elem(&win);
+        }
+    }
+
+    fn new_popup(
+        &mut self,
+        _surface: smithay::wayland::shell::xdg::PopupSurface,
+        _positioner: smithay::wayland::shell::xdg::PositionerState,
+    ) {
+    }
+
+    fn grab(
+        &mut self,
+        _surface: smithay::wayland::shell::xdg::PopupSurface,
+        _seat: smithay::reexports::wayland_server::protocol::wl_seat::WlSeat,
+        _serial: smithay::utils::Serial,
+    ) {
+    }
+
+    fn reposition_request(
+        &mut self,
+        _surface: smithay::wayland::shell::xdg::PopupSurface,
+        _positioner: smithay::wayland::shell::xdg::PositionerState,
+        _token: u32,
+    ) {
+    }
+}
+
+impl XdgDecorationHandler for CausticState {
+    fn new_decoration(&mut self, toplevel: ToplevelSurface) {
+        toplevel.with_pending_state(|state| {
+            state.decoration_mode = Some(
+                smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode::ServerSide,
+            );
+        });
+        toplevel.send_configure();
+    }
+
+    fn request_mode(
+        &mut self,
+        toplevel: ToplevelSurface,
+        mode: smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode,
+    ) {
+        toplevel.with_pending_state(|state| {
+            state.decoration_mode = Some(mode);
+        });
+        toplevel.send_configure();
+    }
+
+    fn unset_mode(&mut self, toplevel: ToplevelSurface) {
+        toplevel.with_pending_state(|state| {
+            state.decoration_mode = None;
+        });
+        toplevel.send_configure();
+    }
+}
+
+impl WlrLayerShellHandler for CausticState {
+    fn shell_state(&mut self) -> &mut WlrLayerShellState {
+        &mut self.layer_shell_state
+    }
+
+    fn new_layer_surface(
+        &mut self,
+        surface: WlrLayerSurface,
+        wl_output: Option<smithay::reexports::wayland_server::protocol::wl_output::WlOutput>,
+        _layer: Layer,
+        namespace: String,
+    ) {
+        let target_output = wl_output
+            .as_ref()
+            .and_then(Output::from_resource)
+            .or_else(|| self.outputs.first().map(|o| o.output.clone()));
+
+        if let Some(output) = target_output {
+            let desktop_layer = DesktopLayerSurface::new(surface, namespace);
+            let mut map = layer_map_for_output(&output);
+            let _ = map.map_layer(&desktop_layer);
+        }
+    }
+
+    fn layer_destroyed(&mut self, surface: WlrLayerSurface) {
+        for rt in &self.outputs {
+            let mut map = layer_map_for_output(&rt.output);
+            let layer = map
+                .layers()
+                .find(|l| l.layer_surface() == &surface)
+                .cloned();
+            if let Some(layer) = layer {
+                map.unmap_layer(&layer);
+            }
+        }
+    }
+}
+
+impl SeatHandler for CausticState {
+    type KeyboardFocus = WlSurface;
+    type PointerFocus = WlSurface;
+    type TouchFocus = WlSurface;
+
+    fn seat_state(&mut self) -> &mut SeatState<Self> {
+        &mut self.seat_state
+    }
+
+    fn cursor_image(
+        &mut self,
+        _seat: &Seat<Self>,
+        _image: smithay::input::pointer::CursorImageStatus,
+    ) {
+    }
+
+    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
+        let dh = &self.display_handle;
+        let client = focused.and_then(|s| dh.get_client(s.id()).ok());
+        smithay::wayland::selection::data_device::set_data_device_focus(dh, seat, client);
+    }
+}
+
+impl ClientDndGrabHandler for CausticState {}
+impl ServerDndGrabHandler for CausticState {
+    fn send(
+        &mut self,
+        _mime_type: String,
+        _fd: std::os::unix::io::OwnedFd,
+        _seat: Seat<Self>,
+    ) {
+    }
+}
+
+impl SelectionHandler for CausticState {
+    type SelectionUserData = ();
+}
+
+impl DataDeviceHandler for CausticState {
+    fn data_device_state(&self) -> &DataDeviceState {
+        &self.data_device_state
+    }
+}
+
+delegate_compositor!(CausticState);
+delegate_shm!(CausticState);
+delegate_output!(CausticState);
+delegate_fractional_scale!(CausticState);
+delegate_session_lock!(CausticState);
+delegate_xdg_shell!(CausticState);
+delegate_xdg_decoration!(CausticState);
+delegate_layer_shell!(CausticState);
+delegate_seat!(CausticState);
+delegate_data_device!(CausticState);

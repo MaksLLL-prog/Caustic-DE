@@ -1,0 +1,87 @@
+# Caustic DE — конфигурация композитора и оболочки
+# Горячая перезагрузка отслеживается через notify (inotify на Arch Linux)
+
+[general]
+pure_wayland = true
+backend = "auto" # "auto" | "udev" | "winit"
+default_layout = "floating"
+animations = true
+ipc_socket = "caustic-ipc.sock"
+ipc_codec = "bincode" # "bincode" | "json"
+
+[layout]
+gaps_inner = 12
+gaps_outer = 14
+master_ratio = 0.56
+
+[appearance]
+theme_mode = "dark" # "dark" | "light" | "auto"
+corner_radius = 12.0
+border_width = 1.0
+accent_color = "#38BDF8"
+active_border = "#38BDF8"
+inactive_border = "#242B38"
+caustic_speed = 1.0
+
+[shaders]
+# OpenGL ES 3.0 (glow) — Живая каустика + Dual-Kawase blur + SDF corners + specular rim
+blur_enabled = true
+blur_radius = 12.0
+blur_passes = 3
+specular_strength = 0.24
+shadow_elevation = 18.0
+
+[lockscreen]
+# ext-session-lock-v1 + проверка пароля через PAM (/etc/pam.d/caustic-lock)
+pam_service = "caustic-lock"
+blur_passes = 4
+grace_seconds = 3
+
+[screencopy]
+# wlr-screencopy + PipeWire DMA-BUF/SHM захват экрана
+pipewire_node_name = "caustic-screencast"
+include_cursor = true
+
+[[outputs]]
+name = "DP-1"
+mode = "2560x1440@144"
+position = [0, 0]
+scale = 1.25 # wp-fractional-scale-v1
+vrr = "on-demand" # "on" | "on-demand" | "off"
+
+[[outputs]]
+name = "HDMI-A-1"
+mode = "3840x2160@120"
+position = [2560, 0]
+scale = 1.50 # wp-fractional-scale-v1
+vrr = "on" # "on" | "on-demand" | "off"
+
+[input]
+# Обработка раскладок через libxkbcommon и событий через libinput
+xkb_rules = "evdev"
+xkb_model = "pc105"
+xkb_layout = "us,ru"
+xkb_options = "grp:alt_shift_toggle"
+tap_to_click = true
+natural_scroll = true
+accel_profile = "flat"
+
+[shell]
+bar_height = 38
+dock_height = 56
+dock_auto_hide = false
+pipewire_step = 5
+
+[keybinds]
+"Super+Return" = "spawn:alacritty"
+"Super+Space" = "launcher:toggle"
+"Super+Q" = "window:close"
+"Super+F" = "layout:toggle_floating"
+"Super+L" = "session:lock"
+"Print" = "screencopy:region"
+"Super+R" = "config:reload"
+"Super+1" = "workspace:1"
+"Super+2" = "workspace:2"
+"Super+3" = "workspace:3"
+"Super+4" = "workspace:4"
+"Super+5" = "workspace:5"

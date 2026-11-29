@@ -1,0 +1,14 @@
+[package]
+name = "causticctl"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "causticctl"
+path = "src/main.rs"
+
+[dependencies]
+caustic-common = { path = "../caustic-common" }
+clap.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true

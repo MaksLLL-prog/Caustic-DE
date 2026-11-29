@@ -1,0 +1,218 @@
+use anyhow::{anyhow, Result};
+use caustic_common::ShaderUniforms;
+use smithay::reexports::glow::{self, Buffer, Context, HasContext, Program, VertexArray};
+
+#[allow(dead_code)]
+pub struct CausticShaderPipeline {
+    pub caustic_bg_program: Program,
+    pub surface_program: Program,
+    pub blur_down_program: Program,
+    pub blur_up_program: Program,
+    pub shadow_program: Program,
+    quad_vao: VertexArray,
+    quad_vbo: Buffer,
+}
+
+#[allow(dead_code)]
+impl CausticShaderPipeline {
+    pub unsafe fn compile(gl: &Context) -> Result<Self> {
+        let vert = include_str!("../../../../shaders/rounded_surface.vert");
+        let caustic_frag = include_str!("../../../../shaders/caustic_bg.frag");
+        let surface_frag = include_str!("../../../../shaders/rounded_surface.frag");
+        let down_frag = include_str!("../../../../shaders/kawase_down.frag");
+        let up_frag = include_str!("../../../../shaders/kawase_up.frag");
+        let shadow_frag = include_str!("../../../../shaders/drop_shadow.frag");
+
+        // Единичный квад [0..1, 0..1]: (a_pos.x, a_pos.y, a_uv.x, a_uv.y)
+        #[rustfmt::skip]
+        let vertices: [f32; 24] = [
+            0.0, 0.0,  0.0, 0.0,
+            1.0, 0.0,  1.0, 0.0,
+            1.0, 1.0,  1.0, 1.0,
+            0.0, 0.0,  0.0, 0.0,
+            1.0, 1.0,  1.0, 1.0,
+            0.0, 1.0,  0.0, 1.0,
+        ];
+        let byte_slice: &[u8] = std::slice::from_raw_parts(
+            vertices.as_ptr() as *const u8,
+            std::mem::size_of_val(&vertices),
+        );
+
+        let quad_vao = gl.create_vertex_array().map_err(|e| anyhow!(e))?;
+        let quad_vbo = gl.create_buffer().map_err(|e| anyhow!(e))?;
+        gl.bind_vertex_array(Some(quad_vao));
+        gl.bind_buffer(glow::ARRAY_BUFFER, Some(quad_vbo));
+        gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, byte_slice, glow::STATIC_DRAW);
+        let stride = (4 * std::mem::size_of::<f32>()) as i32;
+        gl.enable_vertex_attrib_array(0);
+        gl.vertex_attrib_pointer_f32(0, 2, glow::FLOAT, false, stride, 0);
+        gl.enable_vertex_attrib_array(1);
+        gl.vertex_attrib_pointer_f32(
+            1,
+            2,
+            glow::FLOAT,
+            false,
+            stride,
+            (2 * std::mem::size_of::<f32>()) as i32,
+        );
+        gl.bind_buffer(glow::ARRAY_BUFFER, None);
+        gl.bind_vertex_array(None);
+
+        Ok(Self {
+            caustic_bg_program: link_program(gl, vert, caustic_frag)?,
+            surface_program: link_program(gl, vert, surface_frag)?,
+            blur_down_program: link_program(gl, vert, down_frag)?,
+            blur_up_program: link_program(gl, vert, up_frag)?,
+            shadow_program: link_program(gl, vert, shadow_frag)?,
+            quad_vao,
+            quad_vbo,
+        })
+    }
+
+    pub unsafe fn draw_caustic_background(
+        &self,
+        gl: &Context,
+        width: i32,
+        height: i32,
+        time_sec: f32,
+        accent_rgb: [f32; 3],
+        light_mix: f32,
+    ) {
+        let w = width.max(1) as f32;
+        let h = height.max(1) as f32;
+        let proj = ortho_rect(0.0, 0.0, w, h, w, h);
+
+        gl.viewport(0, 0, width, height);
+        gl.disable(glow::SCISSOR_TEST);
+        gl.disable(glow::DEPTH_TEST);
+        gl.disable(glow::CULL_FACE);
+        gl.disable(glow::BLEND);
+
+        gl.use_program(Some(self.caustic_bg_program));
+        if let Some(loc) = gl.get_uniform_location(self.caustic_bg_program, "u_projection") {
+            gl.uniform_matrix_4_f32_slice(Some(&loc), false, &proj);
+        }
+        if let Some(loc) = gl.get_uniform_location(self.caustic_bg_program, "u_size") {
+            gl.uniform_2_f32(Some(&loc), w, h);
+        }
+        if let Some(loc) = gl.get_uniform_location(self.caustic_bg_program, "u_resolution") {
+            gl.uniform_2_f32(Some(&loc), w, h);
+        }
+        if let Some(loc) = gl.get_uniform_location(self.caustic_bg_program, "u_time") {
+            gl.uniform_1_f32(Some(&loc), time_sec);
+        }
+        if let Some(loc) = gl.get_uniform_location(self.caustic_bg_program, "u_accent") {
+            gl.uniform_3_f32(Some(&loc), accent_rgb[0], accent_rgb[1], accent_rgb[2]);
+        }
+        if let Some(loc) = gl.get_uniform_location(self.caustic_bg_program, "u_light_mix") {
+            gl.uniform_1_f32(Some(&loc), light_mix);
+        }
+
+        gl.bind_vertex_array(Some(self.quad_vao));
+        gl.draw_arrays(glow::TRIANGLES, 0, 6);
+        gl.bind_vertex_array(None);
+        gl.use_program(None);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn draw_window_shadow(
+        &self,
+        gl: &Context,
+        screen_w: f32,
+        screen_h: f32,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        elevation: f32,
+    ) {
+        if elevation <= 0.5 || w <= 1.0 || h <= 1.0 {
+            return;
+        }
+        let sx = x - elevation;
+        let sy = y - elevation * 0.65;
+        let sw = w + elevation * 2.0;
+        let sh = h + elevation * 2.0;
+        let proj = ortho_rect(sx, sy, sw, sh, screen_w.max(1.0), screen_h.max(1.0));
+
+        gl.enable(glow::BLEND);
+        gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+
+        gl.use_program(Some(self.shadow_program));
+        if let Some(loc) = gl.get_uniform_location(self.shadow_program, "u_projection") {
+            gl.uniform_matrix_4_f32_slice(Some(&loc), false, &proj);
+        }
+        if let Some(loc) = gl.get_uniform_location(self.shadow_program, "u_size") {
+            gl.uniform_2_f32(Some(&loc), sw, sh);
+        }
+        if let Some(loc) = gl.get_uniform_location(self.shadow_program, "u_radius") {
+            gl.uniform_1_f32(Some(&loc), radius);
+        }
+        if let Some(loc) = gl.get_uniform_location(self.shadow_program, "u_elevation") {
+            gl.uniform_1_f32(Some(&loc), elevation);
+        }
+
+        gl.bind_vertex_array(Some(self.quad_vao));
+        gl.draw_arrays(glow::TRIANGLES, 0, 6);
+        gl.bind_vertex_array(None);
+        gl.use_program(None);
+    }
+
+    pub unsafe fn apply_uniforms(&self, gl: &Context, u: &ShaderUniforms) {
+        gl.use_program(Some(self.surface_program));
+        if let Some(loc) = gl.get_uniform_location(self.surface_program, "u_radius") {
+            gl.uniform_1_f32(Some(&loc), u.corner_radius);
+        }
+        if let Some(loc) = gl.get_uniform_location(self.surface_program, "u_specular") {
+            gl.uniform_1_f32(Some(&loc), u.specular_strength);
+        }
+        gl.use_program(None);
+    }
+}
+
+fn ortho_rect(x: f32, y: f32, w: f32, h: f32, screen_w: f32, screen_h: f32) -> [f32; 16] {
+    [
+        2.0 * w / screen_w,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -2.0 * h / screen_h,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        2.0 * x / screen_w - 1.0,
+        1.0 - 2.0 * y / screen_h,
+        0.0,
+        1.0,
+    ]
+}
+
+unsafe fn link_program(gl: &Context, vert_src: &str, frag_src: &str) -> Result<Program> {
+    let program = gl.create_program().map_err(|e| anyhow!(e))?;
+    let vs = compile_stage(gl, glow::VERTEX_SHADER, vert_src)?;
+    let fs = compile_stage(gl, glow::FRAGMENT_SHADER, frag_src)?;
+    gl.attach_shader(program, vs);
+    gl.attach_shader(program, fs);
+    gl.link_program(program);
+    if !gl.get_program_link_status(program) {
+        return Err(anyhow!(gl.get_program_info_log(program)));
+    }
+    gl.delete_shader(vs);
+    gl.delete_shader(fs);
+    Ok(program)
+}
+
+unsafe fn compile_stage(gl: &Context, kind: u32, src: &str) -> Result<glow::Shader> {
+    let shader = gl.create_shader(kind).map_err(|e| anyhow!(e))?;
+    gl.shader_source(shader, src);
+    gl.compile_shader(shader);
+    if !gl.get_shader_compile_status(shader) {
+        return Err(anyhow!(gl.get_shader_info_log(shader)));
+    }
+    Ok(shader)
+}

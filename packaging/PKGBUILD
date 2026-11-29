@@ -1,0 +1,29 @@
+# Maintainer: Caustic DE Team
+pkgname=caustic-de-git
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Pure Wayland Desktop Environment written in Rust (Smithay + Iced)"
+arch=('x86_64')
+license=('MIT')
+depends=('wayland' 'libinput' 'mesa' 'libxkbcommon' 'pipewire' 'dbus' 'seatd' 'pam')
+makedepends=('rust' 'cargo' 'pkgconf' 'clang')
+source=()
+
+build() {
+    cd "$srcdir/.."
+    export RUSTUP_TOOLCHAIN=stable
+    cargo build --release --workspace --locked
+}
+
+package() {
+    cd "$srcdir/.."
+    install -Dm755 target/release/caustic-comp "$pkgdir/usr/bin/caustic-comp"
+    install -Dm755 target/release/caustic-shell "$pkgdir/usr/bin/caustic-shell"
+    install -Dm755 target/release/causticctl "$pkgdir/usr/bin/causticctl"
+    install -Dm755 packaging/caustic-session "$pkgdir/usr/bin/caustic-session"
+    install -Dm644 packaging/caustic.desktop "$pkgdir/usr/share/wayland-sessions/caustic.desktop"
+    install -Dm644 packaging/caustic-lock.pam "$pkgdir/etc/pam.d/caustic-lock"
+    install -Dm644 config/caustic.toml "$pkgdir/etc/caustic/caustic.toml"
+    install -dm755 "$pkgdir/usr/share/caustic/shaders"
+    install -Dm644 shaders/*.vert shaders/*.frag "$pkgdir/usr/share/caustic/shaders/"
+}

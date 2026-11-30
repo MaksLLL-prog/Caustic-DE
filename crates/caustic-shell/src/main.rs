@@ -163,8 +163,15 @@ impl CausticShell {
                 services::audio::set_default_sink_volume(vol);
                 Task::none()
             }
-            Message::SpawnApp(cmd) => {
-                let _ = ipc_client::spawn_app(&cmd);
+            Message::SpawnApp(spec) => {
+                match services::launcher::resolve(&spec) {
+                    Ok(cmd) => {
+                        if let Err(e) = ipc_client::spawn_app(&cmd) {
+                            eprintln!("caustic-shell: не удалось отправить запуск `{cmd}`: {e}");
+                        }
+                    }
+                    Err(why) => eprintln!("caustic-shell: {why}"),
+                }
                 Task::none()
             }
             Message::Tick => {

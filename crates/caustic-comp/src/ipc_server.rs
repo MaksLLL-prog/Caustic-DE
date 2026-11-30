@@ -112,8 +112,26 @@ fn handle_request(state: &mut CausticState, req: IpcRequest) -> IpcResponse {
             IpcResponse::State(state.snapshot())
         }
         IpcRequest::Spawn(cmd) => {
-            if let Some((bin, args)) = cmd.split_whitespace().collect::<Vec<_>>().split_first() {
-                let _ = std::process::Command::new(bin).args(args).spawn();
+            // Через `sh -c`: раскрываются `~` и кавычки, PATH ищется как в обычном терминале.
+            // Потомок наследует WAYLAND_DISPLAY композитора (выставлен в main).
+            match std::process::Command::new("sh")
+                .arg("-c")
+                .arg(format!("exec {cmd}"))
+                .stdin(std::process::Stdio::null())
+                .spawn()
+            {
+                Ok(mut child) => {
+                    info!("Запуск приложения: {cmd} (pid {})", child.id());
+                    // Ждём завершения в отдельном потоке: нет зомби и видна причина падения.
+                    std::thread::spawn(move || match child.wait() {
+                        Ok(st) if !st.success() => {
+                            tracing::warn!("`{cmd}` завершилась со статусом {st} (127 — программа не найдена в PATH)")
+                        }
+                        Err(e) => tracing::warn!("`{cmd}`: ошибка ожидания: {e}"),
+                        _ => {}
+                    });
+                }
+                Err(e) => tracing::warn!("Не удалось запустить `{cmd}`: {e}"),
             }
             IpcResponse::Ok
         }

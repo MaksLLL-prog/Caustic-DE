@@ -252,37 +252,40 @@ pub fn init_winit_backend(
                     [0.14, 0.17, 0.22, 1.0],
                 );
 
+                // Скругление окон: окна приходят от клиентов прямоугольными, поэтому после их
+                // отрисовки углы закрываются фоном и тенью по SDF-маске. Окна, перекрытые другими
+                // окнами, и окна на весь экран остаются прямоугольными (под углом может быть не фон).
+                let screen_w = size.w as f32;
+                let screen_h = size.h as f32;
+                let overlaps = |a: &(f32, f32, f32, f32, bool), b: &(f32, f32, f32, f32, bool)| {
+                    a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+                };
+                let corner_radii: Vec<f32> = win_shadows
+                    .iter()
+                    .enumerate()
+                    .map(|(i, wnd)| {
+                        let fullscreen = wnd.2 >= screen_w - 1.0 && wnd.3 >= screen_h - 1.0;
+                        let covered = win_shadows
+                            .iter()
+                            .enumerate()
+                            .any(|(j, other)| j != i && overlaps(wnd, other));
+                        if fullscreen || covered {
+                            0.0
+                        } else {
+                            radius.min(wnd.2.min(wnd.3) * 0.5)
+                        }
+                    })
+                    .collect();
+
                 if let Some(ref pipeline) = shaders {
                     let _ = backend.renderer().with_context(|gl| unsafe {
                         pipeline.draw_caustic_background(
-                            gl, size.w, size.h, time_sec, accent, light_mix, intensity,
+                            gl, size.w, size.h, time_sec, accent, light_mix, intensity, None,
                         );
-                        for (wx, wy, ww, wh, focused) in &win_shadows {
+                        for (wx, wy, ww, wh, _) in &win_shadows {
                             pipeline.draw_window_shadow(
-                                gl,
-                                size.w as f32,
-                                size.h as f32,
-                                *wx,
-                                *wy,
-                                *ww,
-                                *wh,
-                                radius,
-                                elevation,
-                            );
-                            pipeline.draw_window_border(
-                                gl,
-                                size.w as f32,
-                                size.h as f32,
-                                *wx,
-                                *wy,
-                                *ww,
-                                *wh,
-                                border_width,
-                                if *focused {
-                                    active_border
-                                } else {
-                                    inactive_border
-                                },
+                                gl, screen_w, screen_h, *wx, *wy, *ww, *wh, radius, elevation,
+                                false,
                             );
                         }
                     });
@@ -298,6 +301,46 @@ pub fn init_winit_backend(
                             draw_render_elements(&mut frame, output_scale, &elements, &[damage]);
                         let _ = frame.finish();
                     }
+                }
+
+                // Углы окон и рамки — поверх уже нарисованных окон.
+                if let Some(ref pipeline) = shaders {
+                    let _ = backend.renderer().with_context(|gl| unsafe {
+                        for (i, (wx, wy, ww, wh, focused)) in win_shadows.iter().enumerate() {
+                            let r = corner_radii[i];
+                            if r > 0.5 {
+                                pipeline.draw_caustic_background(
+                                    gl,
+                                    size.w,
+                                    size.h,
+                                    time_sec,
+                                    accent,
+                                    light_mix,
+                                    intensity,
+                                    Some(([*wx, *wy, *ww, *wh], r)),
+                                );
+                                pipeline.draw_window_shadow(
+                                    gl, screen_w, screen_h, *wx, *wy, *ww, *wh, r, elevation, true,
+                                );
+                            }
+                            pipeline.draw_window_border(
+                                gl,
+                                screen_w,
+                                screen_h,
+                                *wx,
+                                *wy,
+                                *ww,
+                                *wh,
+                                border_width,
+                                r,
+                                if *focused {
+                                    active_border
+                                } else {
+                                    inactive_border
+                                },
+                            );
+                        }
+                    });
                 }
 
                 for window in comp_state.space.elements() {

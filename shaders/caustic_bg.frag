@@ -7,6 +7,8 @@ uniform vec2 u_resolution;
 uniform vec3 u_accent;
 uniform float u_light_mix;
 uniform float u_intensity;
+uniform vec4 u_mask_rect;   // x, y, w, h окна в пикселях (режим угловой заплатки)
+uniform float u_mask_radius; // 0 — обычный фон на весь экран
 
 out vec4 frag_color;
 
@@ -32,6 +34,19 @@ float caustic_layer(vec2 uv, float t) {
     return clamp(pow(abs(c), 10.0), 0.0, 1.0);
 }
 
+
+// Покрытие «угловой заплатки»: 1 — пиксель внутри прямоугольника окна, в угловом квадрате
+// и снаружи скруглённого контура (его нужно закрыть фоном), 0 — остальное.
+float corner_cap_coverage(vec2 px, vec4 rect, float radius) {
+    vec2 rel = px - rect.xy;
+    vec2 edge = min(rel, rect.zw - rel);
+    if (edge.x < 0.0 || edge.y < 0.0 || edge.x > radius + 1.0 || edge.y > radius + 1.0) return 0.0;
+    vec2 c = rect.xy + rect.zw * 0.5;
+    vec2 q = abs(px - c) - rect.zw * 0.5 + vec2(radius);
+    float d = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - radius;
+    return smoothstep(-0.5, 0.5, d);
+}
+
 // Треугольный шум ±1 LSB: убирает ступени (banding) на тёмном градиенте.
 float dither(vec2 p) {
     vec2 q = fract(p * vec2(0.1031, 0.1030));
@@ -42,6 +57,11 @@ float dither(vec2 p) {
 }
 
 void main() {
+    float cap = 1.0;
+    if (u_mask_radius > 0.0) {
+        cap = corner_cap_coverage(v_uv * u_resolution, u_mask_rect, u_mask_radius);
+        if (cap <= 0.001) discard;
+    }
     vec2 aspect = vec2(u_resolution.x / max(u_resolution.y, 1.0), 1.0);
     vec2 uv = (v_uv - 0.5) * aspect * 0.65 + 0.5;
     float t = u_time * 0.34;
@@ -60,5 +80,5 @@ void main() {
         + mix(u_accent, vec3(1.0), 0.45) * (caustics * 0.24);
     vec3 col = mix(dark_col, light_col, u_light_mix);
     col += dither(v_uv * u_resolution);
-    frag_color = vec4(clamp(col, 0.0, 1.0), 1.0);
+    frag_color = vec4(clamp(col, 0.0, 1.0), cap);
 }

@@ -81,6 +81,8 @@ impl CausticShaderPipeline {
         accent_rgb: [f32; 3],
         light_mix: f32,
         intensity: f32,
+        // Some((x, y, w, h, radius)) — перерисовать фон только в углах окна вне скругления
+        mask: Option<([f32; 4], f32)>,
     ) {
         let w = width.max(1) as f32;
         let h = height.max(1) as f32;
@@ -90,7 +92,12 @@ impl CausticShaderPipeline {
         gl.disable(glow::SCISSOR_TEST);
         gl.disable(glow::DEPTH_TEST);
         gl.disable(glow::CULL_FACE);
-        gl.disable(glow::BLEND);
+        if mask.is_some() {
+            gl.enable(glow::BLEND);
+            gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+        } else {
+            gl.disable(glow::BLEND);
+        }
 
         gl.use_program(Some(self.caustic_bg_program));
         if let Some(loc) = gl.get_uniform_location(self.caustic_bg_program, "u_projection") {
@@ -114,6 +121,13 @@ impl CausticShaderPipeline {
         if let Some(loc) = gl.get_uniform_location(self.caustic_bg_program, "u_intensity") {
             gl.uniform_1_f32(Some(&loc), intensity);
         }
+        let (rect, mask_radius) = mask.unwrap_or(([0.0; 4], 0.0));
+        if let Some(loc) = gl.get_uniform_location(self.caustic_bg_program, "u_mask_rect") {
+            gl.uniform_4_f32(Some(&loc), rect[0], rect[1], rect[2], rect[3]);
+        }
+        if let Some(loc) = gl.get_uniform_location(self.caustic_bg_program, "u_mask_radius") {
+            gl.uniform_1_f32(Some(&loc), mask_radius);
+        }
 
         gl.bind_vertex_array(Some(self.quad_vao));
         gl.draw_arrays(glow::TRIANGLES, 0, 6);
@@ -133,6 +147,8 @@ impl CausticShaderPipeline {
         h: f32,
         radius: f32,
         elevation: f32,
+        // true — нарисовать тень только в углах окна вне скругления (после отрисовки окна)
+        corners_only: bool,
     ) {
         if elevation <= 0.5 || w <= 1.0 || h <= 1.0 {
             return;
@@ -159,6 +175,15 @@ impl CausticShaderPipeline {
         if let Some(loc) = gl.get_uniform_location(self.shadow_program, "u_elevation") {
             gl.uniform_1_f32(Some(&loc), elevation);
         }
+        if let Some(loc) = gl.get_uniform_location(self.shadow_program, "u_origin") {
+            gl.uniform_2_f32(Some(&loc), sx, sy);
+        }
+        if let Some(loc) = gl.get_uniform_location(self.shadow_program, "u_mask_rect") {
+            gl.uniform_4_f32(Some(&loc), x, y, w, h);
+        }
+        if let Some(loc) = gl.get_uniform_location(self.shadow_program, "u_mask_radius") {
+            gl.uniform_1_f32(Some(&loc), if corners_only { radius } else { 0.0 });
+        }
 
         gl.bind_vertex_array(Some(self.quad_vao));
         gl.draw_arrays(glow::TRIANGLES, 0, 6);
@@ -166,8 +191,7 @@ impl CausticShaderPipeline {
         gl.use_program(None);
     }
 
-    /// Рамка активного/неактивного окна. Рисуется снаружи окна (внутренний край — по границе
-    /// окна), поэтому окно её не перекрывает.
+    /// Рамка активного/неактивного окна по внешнему краю скруглённого контура (рисуется после окна).
     #[allow(clippy::too_many_arguments)]
     pub unsafe fn draw_window_border(
         &self,
@@ -179,6 +203,7 @@ impl CausticShaderPipeline {
         w: f32,
         h: f32,
         border_width: f32,
+        radius: f32,
         color: [f32; 4],
     ) {
         if border_width <= 0.1 || w <= 1.0 || h <= 1.0 {
@@ -202,6 +227,9 @@ impl CausticShaderPipeline {
         }
         if let Some(loc) = gl.get_uniform_location(self.border_program, "u_border_width") {
             gl.uniform_1_f32(Some(&loc), border_width);
+        }
+        if let Some(loc) = gl.get_uniform_location(self.border_program, "u_radius") {
+            gl.uniform_1_f32(Some(&loc), radius);
         }
         if let Some(loc) = gl.get_uniform_location(self.border_program, "u_color") {
             gl.uniform_4_f32(Some(&loc), color[0], color[1], color[2], color[3]);

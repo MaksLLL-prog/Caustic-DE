@@ -65,6 +65,9 @@ pub struct CausticState {
     pub seat: Seat<Self>,
     pub pointer_location: Point<f64, Logical>,
     pub space: Space<Window>,
+    /// окна неактивных рабочих столов: (стол, окно, положение)
+    pub parked: Vec<(WorkspaceId, Window, Point<i32, Logical>)>,
+    pub drag: Option<crate::window_mgmt::Drag>,
     pub outputs: Vec<OutputRuntime>,
     pub active_workspace: WorkspaceId,
     pub layout_mode: LayoutMode,
@@ -130,6 +133,8 @@ impl CausticState {
             seat,
             pointer_location: (0.0, 0.0).into(),
             space: Space::default(),
+            parked: Vec::new(),
+            drag: None,
             outputs: vec![],
             active_workspace: 1,
             layout_mode,
@@ -183,7 +188,7 @@ impl CausticState {
     }
 
     pub fn snapshot(&self) -> SnapshotState {
-        let windows: Vec<WindowSnapshot> = self
+        let mut windows: Vec<WindowSnapshot> = self
             .space
             .elements()
             .enumerate()
@@ -201,6 +206,20 @@ impl CausticState {
                 }
             })
             .collect();
+        let visible = windows.len();
+        for (k, (ws, w, loc)) in self.parked.iter().enumerate() {
+            let (app_id, title) = Self::window_identity(w);
+            let size = w.geometry().size;
+            windows.push(WindowSnapshot {
+                id: (visible + k) as u64,
+                app_id,
+                title,
+                workspace: *ws,
+                floating: true,
+                focused: false,
+                geometry: [loc.x, loc.y, size.w, size.h],
+            });
+        }
         let focused_title = windows
             .iter()
             .find(|w| w.focused)
@@ -230,11 +249,7 @@ impl CausticState {
                 .map(|id| caustic_common::protocol::WorkspaceSnapshot {
                     id,
                     active: id == self.active_workspace,
-                    window_count: if id == self.active_workspace {
-                        windows.len()
-                    } else {
-                        0
-                    },
+                    window_count: windows.iter().filter(|w| w.workspace == id).count(),
                 })
                 .collect(),
             windows,

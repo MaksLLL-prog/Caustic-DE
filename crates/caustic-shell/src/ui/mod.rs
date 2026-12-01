@@ -31,6 +31,7 @@ pub struct Theme {
     /// акцент, читаемый как цвет текста на фоне стекла
     pub accent_fg: Color,
     /// цвет текста/иконок на заливке акцентом
+    #[allow(dead_code)]
     pub accent_on: Color,
     pub text: Color,
     pub text_muted: Color,

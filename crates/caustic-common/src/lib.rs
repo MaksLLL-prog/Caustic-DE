@@ -1,5 +1,6 @@
 pub mod config;
 pub mod ipc;
+pub mod launcher;
 pub mod protocol;
 
 pub use config::{CausticConfig, ConfigWatcher, OutputConfig};

@@ -10,6 +10,7 @@ pub struct CausticShaderPipeline {
     pub blur_up_program: Program,
     pub shadow_program: Program,
     pub border_program: Program,
+    pub title_bar_program: Program,
     quad_vao: VertexArray,
     quad_vbo: Buffer,
 }
@@ -24,6 +25,7 @@ impl CausticShaderPipeline {
         let up_frag = include_str!("../../../../shaders/kawase_up.frag");
         let shadow_frag = include_str!("../../../../shaders/drop_shadow.frag");
         let border_frag = include_str!("../../../../shaders/window_border.frag");
+        let title_frag = include_str!("../../../../shaders/title_bar.frag");
 
         // Единичный квад [0..1, 0..1]: (a_pos.x, a_pos.y, a_uv.x, a_uv.y)
         #[rustfmt::skip]
@@ -67,6 +69,7 @@ impl CausticShaderPipeline {
             blur_up_program: link_program(gl, vert, up_frag)?,
             shadow_program: link_program(gl, vert, shadow_frag)?,
             border_program: link_program(gl, vert, border_frag)?,
+            title_bar_program: link_program(gl, vert, title_frag)?,
             quad_vao,
             quad_vbo,
         })
@@ -81,8 +84,9 @@ impl CausticShaderPipeline {
         accent_rgb: [f32; 3],
         light_mix: f32,
         intensity: f32,
-        // Some((x, y, w, h, radius)) — перерисовать фон только в углах окна вне скругления
-        mask: Option<([f32; 4], f32)>,
+        // Some((прямоугольник окна, радиусы tl/tr/br/bl)) — перерисовать фон только в углах
+        // окна вне скругления
+        mask: Option<([f32; 4], [f32; 4])>,
     ) {
         let w = width.max(1) as f32;
         let h = height.max(1) as f32;
@@ -121,12 +125,18 @@ impl CausticShaderPipeline {
         if let Some(loc) = gl.get_uniform_location(self.caustic_bg_program, "u_intensity") {
             gl.uniform_1_f32(Some(&loc), intensity);
         }
-        let (rect, mask_radius) = mask.unwrap_or(([0.0; 4], 0.0));
+        let (rect, mask_radii) = mask.unwrap_or(([0.0; 4], [0.0; 4]));
         if let Some(loc) = gl.get_uniform_location(self.caustic_bg_program, "u_mask_rect") {
             gl.uniform_4_f32(Some(&loc), rect[0], rect[1], rect[2], rect[3]);
         }
-        if let Some(loc) = gl.get_uniform_location(self.caustic_bg_program, "u_mask_radius") {
-            gl.uniform_1_f32(Some(&loc), mask_radius);
+        if let Some(loc) = gl.get_uniform_location(self.caustic_bg_program, "u_mask_radii") {
+            gl.uniform_4_f32(
+                Some(&loc),
+                mask_radii[0],
+                mask_radii[1],
+                mask_radii[2],
+                mask_radii[3],
+            );
         }
 
         gl.bind_vertex_array(Some(self.quad_vao));
@@ -147,8 +157,8 @@ impl CausticShaderPipeline {
         h: f32,
         radius: f32,
         elevation: f32,
-        // true — нарисовать тень только в углах окна вне скругления (после отрисовки окна)
-        corners_only: bool,
+        // Some((прямоугольник, радиусы)) — тень только в углах окна вне скругления
+        corner_mask: Option<([f32; 4], [f32; 4])>,
     ) {
         if elevation <= 0.5 || w <= 1.0 || h <= 1.0 {
             return;
@@ -178,11 +188,12 @@ impl CausticShaderPipeline {
         if let Some(loc) = gl.get_uniform_location(self.shadow_program, "u_origin") {
             gl.uniform_2_f32(Some(&loc), sx, sy);
         }
+        let (mask_rect, mask_radii) = corner_mask.unwrap_or(([0.0; 4], [0.0; 4]));
         if let Some(loc) = gl.get_uniform_location(self.shadow_program, "u_mask_rect") {
-            gl.uniform_4_f32(Some(&loc), x, y, w, h);
+            gl.uniform_4_f32(Some(&loc), mask_rect[0], mask_rect[1], mask_rect[2], mask_rect[3]);
         }
-        if let Some(loc) = gl.get_uniform_location(self.shadow_program, "u_mask_radius") {
-            gl.uniform_1_f32(Some(&loc), if corners_only { radius } else { 0.0 });
+        if let Some(loc) = gl.get_uniform_location(self.shadow_program, "u_mask_radii") {
+            gl.uniform_4_f32(Some(&loc), mask_radii[0], mask_radii[1], mask_radii[2], mask_radii[3]);
         }
 
         gl.bind_vertex_array(Some(self.quad_vao));
@@ -203,7 +214,7 @@ impl CausticShaderPipeline {
         w: f32,
         h: f32,
         border_width: f32,
-        radius: f32,
+        radii: [f32; 4],
         color: [f32; 4],
     ) {
         if border_width <= 0.1 || w <= 1.0 || h <= 1.0 {
@@ -228,13 +239,62 @@ impl CausticShaderPipeline {
         if let Some(loc) = gl.get_uniform_location(self.border_program, "u_border_width") {
             gl.uniform_1_f32(Some(&loc), border_width);
         }
-        if let Some(loc) = gl.get_uniform_location(self.border_program, "u_radius") {
-            gl.uniform_1_f32(Some(&loc), radius);
+        if let Some(loc) = gl.get_uniform_location(self.border_program, "u_radii") {
+            gl.uniform_4_f32(Some(&loc), radii[0], radii[1], radii[2], radii[3]);
         }
         if let Some(loc) = gl.get_uniform_location(self.border_program, "u_color") {
             gl.uniform_4_f32(Some(&loc), color[0], color[1], color[2], color[3]);
         }
 
+        gl.bind_vertex_array(Some(self.quad_vao));
+        gl.draw_arrays(glow::TRIANGLES, 0, 6);
+        gl.bind_vertex_array(None);
+        gl.use_program(None);
+    }
+
+    /// Серверный заголовок окна: фон, акцентная линия у активного, кнопка закрытия.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn draw_title_bar(
+        &self,
+        gl: &Context,
+        screen_w: f32,
+        screen_h: f32,
+        rect: [f32; 4],
+        radius: f32,
+        active: bool,
+        hover_close: bool,
+        light: bool,
+        scale: f32,
+        accent: [f32; 3],
+    ) {
+        let [x, y, w, h] = rect;
+        if w <= 1.0 || h <= 1.0 {
+            return;
+        }
+        let proj = ortho_rect(x, y, w, h, screen_w.max(1.0), screen_h.max(1.0));
+        gl.enable(glow::BLEND);
+        gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+        let prog = self.title_bar_program;
+        gl.use_program(Some(prog));
+        if let Some(loc) = gl.get_uniform_location(prog, "u_projection") {
+            gl.uniform_matrix_4_f32_slice(Some(&loc), false, &proj);
+        }
+        let set1 = |name: &str, v: f32| {
+            if let Some(loc) = gl.get_uniform_location(prog, name) {
+                gl.uniform_1_f32(Some(&loc), v);
+            }
+        };
+        if let Some(loc) = gl.get_uniform_location(prog, "u_size") {
+            gl.uniform_2_f32(Some(&loc), w, h);
+        }
+        if let Some(loc) = gl.get_uniform_location(prog, "u_accent") {
+            gl.uniform_3_f32(Some(&loc), accent[0], accent[1], accent[2]);
+        }
+        set1("u_radius", radius);
+        set1("u_active", if active { 1.0 } else { 0.0 });
+        set1("u_hover_close", if hover_close { 1.0 } else { 0.0 });
+        set1("u_light", if light { 1.0 } else { 0.0 });
+        set1("u_scale", scale);
         gl.bind_vertex_array(Some(self.quad_vao));
         gl.draw_arrays(glow::TRIANGLES, 0, 6);
         gl.bind_vertex_array(None);

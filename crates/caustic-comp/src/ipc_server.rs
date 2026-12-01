@@ -38,11 +38,36 @@ pub fn register_ipc_source(
     Ok(())
 }
 
+/// Запуск команды через `sh -c`: раскрываются `~` и кавычки, PATH ищется как в терминале.
+/// Потомок наследует WAYLAND_DISPLAY композитора (выставлен в main).
+pub fn spawn_command(cmd: &str) {
+    match std::process::Command::new("sh")
+        .arg("-c")
+        .arg(format!("exec {cmd}"))
+        .stdin(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(mut child) => {
+            info!("Запуск приложения: {cmd} (pid {})", child.id());
+            let cmd = cmd.to_string();
+            // Ждём завершения в отдельном потоке: нет зомби и видна причина падения.
+            std::thread::spawn(move || match child.wait() {
+                Ok(st) if !st.success() => tracing::warn!(
+                    "`{cmd}` завершилась со статусом {st} (127 — программа не найдена в PATH)"
+                ),
+                Err(e) => tracing::warn!("`{cmd}`: ошибка ожидания: {e}"),
+                _ => {}
+            });
+        }
+        Err(e) => tracing::warn!("Не удалось запустить `{cmd}`: {e}"),
+    }
+}
+
 fn handle_request(state: &mut CausticState, req: IpcRequest) -> IpcResponse {
     match req {
         IpcRequest::GetState => IpcResponse::State(state.snapshot()),
         IpcRequest::SwitchWorkspace(id) => {
-            state.active_workspace = id.clamp(1, 5);
+            state.switch_workspace(id);
             IpcResponse::State(state.snapshot())
         }
         IpcRequest::SetLayout(mode) => {
@@ -112,26 +137,10 @@ fn handle_request(state: &mut CausticState, req: IpcRequest) -> IpcResponse {
             IpcResponse::State(state.snapshot())
         }
         IpcRequest::Spawn(cmd) => {
-            // Через `sh -c`: раскрываются `~` и кавычки, PATH ищется как в обычном терминале.
-            // Потомок наследует WAYLAND_DISPLAY композитора (выставлен в main).
-            match std::process::Command::new("sh")
-                .arg("-c")
-                .arg(format!("exec {cmd}"))
-                .stdin(std::process::Stdio::null())
-                .spawn()
-            {
-                Ok(mut child) => {
-                    info!("Запуск приложения: {cmd} (pid {})", child.id());
-                    // Ждём завершения в отдельном потоке: нет зомби и видна причина падения.
-                    std::thread::spawn(move || match child.wait() {
-                        Ok(st) if !st.success() => {
-                            tracing::warn!("`{cmd}` завершилась со статусом {st} (127 — программа не найдена в PATH)")
-                        }
-                        Err(e) => tracing::warn!("`{cmd}`: ошибка ожидания: {e}"),
-                        _ => {}
-                    });
-                }
-                Err(e) => tracing::warn!("Не удалось запустить `{cmd}`: {e}"),
+            // Роли дока (`@terminal`, `@files`, …) разворачиваются в установленные программы.
+            match caustic_common::launcher::resolve(&cmd) {
+                Ok(resolved) => spawn_command(&resolved),
+                Err(why) => tracing::warn!("Запуск `{cmd}`: {why}"),
             }
             IpcResponse::Ok
         }

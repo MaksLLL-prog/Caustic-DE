@@ -13,7 +13,6 @@ use smithay::{
         wayland_protocols::xdg::shell::server::xdg_toplevel,
         wayland_server::{protocol::wl_surface::WlSurface, Resource},
     },
-    utils::SERIAL_COUNTER,
     wayland::{
         buffer::BufferHandler,
         compositor::{with_states, CompositorClientState, CompositorHandler, CompositorState},
@@ -55,7 +54,13 @@ impl CompositorHandler for CausticState {
         on_commit_buffer_handler::<Self>(surface);
 
         let mut matched_window = None;
-        for window in self.space.elements() {
+        let all_windows: Vec<Window> = self
+            .space
+            .elements()
+            .cloned()
+            .chain(self.parked.iter().map(|(_, w, _)| w.clone()))
+            .collect();
+        for window in &all_windows {
             window.on_commit();
             if window.wl_surface().as_deref() == Some(surface) {
                 matched_window = Some(window.clone());
@@ -115,32 +120,26 @@ impl XdgShellHandler for CausticState {
     }
 
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
+        // Окно открывается в ~2/3 рабочей области и каскадом, а не на весь экран.
+        let area = self.work_area();
+        let w = ((area.size.w as f32 * 0.62) as i32).clamp(320, area.size.w.max(320));
+        let h = ((area.size.h as f32 * 0.66) as i32).clamp(220, area.size.h.max(220));
         surface.with_pending_state(|state| {
             state.states.set(xdg_toplevel::State::Activated);
+            state.size = Some((w, h).into());
         });
         surface.send_configure();
 
         let idx = self.space.elements().count() as i32;
-        let x = 48 + (idx * 36) % 180;
-        let y = 64 + (idx * 28) % 140;
-        let wl = surface.wl_surface().clone();
+        let x = area.loc.x + 48 + (idx * 36) % 200;
+        let y = area.loc.y + crate::window_mgmt::TITLE_H + 24 + (idx * 30) % 140;
         let window = Window::new_wayland_window(surface);
-        self.space.map_element(window, (x, y), true);
-
-        if let Some(keyboard) = self.seat.get_keyboard() {
-            keyboard.set_focus(self, Some(wl), SERIAL_COUNTER.next_serial());
-        }
+        self.space.map_element(window.clone(), (x, y), true);
+        self.focus_window(&window);
     }
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
-        let to_remove = self
-            .space
-            .elements()
-            .find(|w| w.toplevel() == Some(&surface))
-            .cloned();
-        if let Some(win) = to_remove {
-            self.space.unmap_elem(&win);
-        }
+        self.forget_window(&surface);
     }
 
     fn new_popup(

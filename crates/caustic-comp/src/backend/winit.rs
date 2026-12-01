@@ -1,12 +1,13 @@
 use crate::render::shaders::CausticShaderPipeline;
 use crate::state::{CausticState, OutputRuntime};
+use crate::window_mgmt::KeyAction;
 use anyhow::Result;
 use calloop::EventLoop;
 use caustic_common::protocol::VrrMode;
 use smithay::{
     backend::{
         input::{
-            AbsolutePositionEvent, Axis, ButtonState, Event as _, InputEvent, KeyboardKeyEvent,
+            AbsolutePositionEvent, Axis, ButtonState, Event as _, InputEvent, KeyState, KeyboardKeyEvent,
             PointerAxisEvent, PointerButtonEvent,
         },
         renderer::{glow::GlowRenderer, utils::draw_render_elements, Frame, ImportDma, Renderer},
@@ -102,15 +103,28 @@ pub fn init_winit_backend(
                 InputEvent::Keyboard { event } => {
                     let serial = SERIAL_COUNTER.next_serial();
                     let time = event.time_msec();
+                    let key_state = event.state();
+                    let mut action = None;
                     if let Some(keyboard) = comp_state.seat.get_keyboard() {
-                        keyboard.input::<(), _>(
+                        action = keyboard.input::<KeyAction, _>(
                             comp_state,
                             event.key_code(),
-                            event.state(),
+                            key_state,
                             serial,
                             time,
-                            |_, _, _| FilterResult::Forward,
+                            |_, mods, handle| {
+                                if key_state != KeyState::Pressed || !mods.logo {
+                                    return FilterResult::Forward;
+                                }
+                                match key_action(handle.modified_sym().raw()) {
+                                    Some(a) => FilterResult::Intercept(a),
+                                    None => FilterResult::Forward,
+                                }
+                            },
                         );
+                    }
+                    if let Some(action) = action {
+                        comp_state.run_key_action(action);
                     }
                 }
                 InputEvent::PointerMotionAbsolute { event } => {
@@ -125,6 +139,10 @@ pub fn init_winit_backend(
                         .unwrap_or_else(|| (1280, 720).into());
                     let pos = event.position_transformed(logical_size);
                     comp_state.pointer_location = pos;
+                    // Идёт перемещение/изменение размера окна — клиенты движения не получают.
+                    if comp_state.on_pointer_motion_drag(pos) {
+                        return;
+                    }
                     let focus = surface_under(comp_state, &output, pos);
                     if let Some(pointer) = comp_state.seat.get_pointer() {
                         pointer.motion(
@@ -142,19 +160,24 @@ pub fn init_winit_backend(
                 InputEvent::PointerButton { event } => {
                     let serial = SERIAL_COUNTER.next_serial();
                     if event.state() == ButtonState::Pressed {
+                        // Заголовки окон, Super+перетаскивание — обрабатывает композитор.
+                        if comp_state.on_button_press(event.button_code()) {
+                            return;
+                        }
                         let pos = comp_state.pointer_location;
                         if let Some((surf, _)) = surface_under(comp_state, &output, pos) {
-                            if let Some((win, _)) = comp_state
+                            let target = comp_state
                                 .space
                                 .element_under(pos)
-                                .map(|(w, l)| (w.clone(), l))
-                            {
-                                comp_state.space.raise_element(&win, true);
-                            }
-                            if let Some(keyboard) = comp_state.seat.get_keyboard() {
+                                .map(|(w, _)| w.clone());
+                            if let Some(win) = target {
+                                comp_state.focus_window(&win);
+                            } else if let Some(keyboard) = comp_state.seat.get_keyboard() {
                                 keyboard.set_focus(comp_state, Some(surf), serial);
                             }
                         }
+                    } else if comp_state.end_drag() {
+                        return;
                     }
                     if let Some(pointer) = comp_state.seat.get_pointer() {
                         pointer.button(
@@ -220,25 +243,16 @@ pub fn init_winit_backend(
                     0.0
                 };
                 let scale_f = output.current_scale().fractional_scale() as f32;
-                let win_shadows: Vec<(f32, f32, f32, f32, bool)> = comp_state
-                    .space
-                    .elements()
-                    .filter_map(|w| {
-                        comp_state
-                            .space
-                            .element_geometry(w)
-                            .map(|g| (g, comp_state.is_focused(w)))
-                    })
-                    .map(|(g, focused)| {
-                        (
-                            g.loc.x as f32 * scale_f,
-                            g.loc.y as f32 * scale_f,
-                            g.size.w as f32 * scale_f,
-                            g.size.h as f32 * scale_f,
-                            focused,
-                        )
-                    })
-                    .collect();
+                // Раскладка оформления окон (логические координаты) -> физические пиксели.
+                let deco = comp_state.deco_layout();
+                let px = |r: &Rectangle<i32, Logical>| -> [f32; 4] {
+                    [
+                        r.loc.x as f32 * scale_f,
+                        r.loc.y as f32 * scale_f,
+                        r.size.w as f32 * scale_f,
+                        r.size.h as f32 * scale_f,
+                    ]
+                };
                 let radius = comp_state.config.appearance.corner_radius * scale_f;
                 let elevation = comp_state.config.shaders.shadow_elevation * scale_f;
                 let intensity = comp_state.config.appearance.caustic_intensity;
@@ -252,41 +266,46 @@ pub fn init_winit_backend(
                     [0.14, 0.17, 0.22, 1.0],
                 );
 
-                // Скругление окон: окна приходят от клиентов прямоугольными, поэтому после их
-                // отрисовки углы закрываются фоном и тенью по SDF-маске. Окна, перекрытые другими
-                // окнами, и окна на весь экран остаются прямоугольными (под углом может быть не фон).
+                // Оформление окон. Клиенты присылают прямоугольные буферы, поэтому:
+                //  • до окон рисуются фон, тени и (для перекрытых окон) прямая рамка;
+                //  • после окон — углы закрываются фоном/тенью по SDF-маске, поверх рисуются
+                //    серверный заголовок с кнопкой закрытия и скруглённая рамка.
+                // Всё это делается в порядке z снизу вверх, а перекрытые части пропускаются.
                 let screen_w = size.w as f32;
                 let screen_h = size.h as f32;
-                let overlaps = |a: &(f32, f32, f32, f32, bool), b: &(f32, f32, f32, f32, bool)| {
-                    a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+                let border_color = |focused: bool| {
+                    if focused {
+                        active_border
+                    } else {
+                        inactive_border
+                    }
                 };
-                let corner_radii: Vec<f32> = win_shadows
-                    .iter()
-                    .enumerate()
-                    .map(|(i, wnd)| {
-                        let fullscreen = wnd.2 >= screen_w - 1.0 && wnd.3 >= screen_h - 1.0;
-                        let covered = win_shadows
-                            .iter()
-                            .enumerate()
-                            .any(|(j, other)| j != i && overlaps(wnd, other));
-                        if fullscreen || covered {
-                            0.0
-                        } else {
-                            radius.min(wnd.2.min(wnd.3) * 0.5)
-                        }
-                    })
-                    .collect();
 
                 if let Some(ref pipeline) = shaders {
                     let _ = backend.renderer().with_context(|gl| unsafe {
                         pipeline.draw_caustic_background(
                             gl, size.w, size.h, time_sec, accent, light_mix, intensity, None,
                         );
-                        for (wx, wy, ww, wh, _) in &win_shadows {
+                        for d in &deco {
+                            let c = px(&d.card);
+                            let r = radius.min(c[2].min(c[3]) * 0.5);
                             pipeline.draw_window_shadow(
-                                gl, screen_w, screen_h, *wx, *wy, *ww, *wh, radius, elevation,
-                                false,
+                                gl, screen_w, screen_h, c[0], c[1], c[2], c[3], r, elevation, None,
                             );
+                            if !d.clean {
+                                pipeline.draw_window_border(
+                                    gl,
+                                    screen_w,
+                                    screen_h,
+                                    c[0],
+                                    c[1],
+                                    c[2],
+                                    c[3],
+                                    border_width,
+                                    [0.0; 4],
+                                    border_color(d.focused),
+                                );
+                            }
                         }
                     });
                 }
@@ -303,12 +322,30 @@ pub fn init_winit_backend(
                     }
                 }
 
-                // Углы окон и рамки — поверх уже нарисованных окон.
+                // Углы, заголовки и рамки — поверх уже нарисованных окон.
                 if let Some(ref pipeline) = shaders {
+                    let light = light_mix > 0.5;
                     let _ = backend.renderer().with_context(|gl| unsafe {
-                        for (i, (wx, wy, ww, wh, focused)) in win_shadows.iter().enumerate() {
-                            let r = corner_radii[i];
-                            if r > 0.5 {
+                        for d in &deco {
+                            let c = px(&d.card);
+                            let b = px(&d.bar);
+                            let rmax = radius.min(c[2].min(c[3]) * 0.5);
+
+                            if !d.clean {
+                                // Перекрытое окно: заголовок с прямыми углами, без заплаток.
+                                if d.bar_visible {
+                                    pipeline.draw_title_bar(
+                                        gl, screen_w, screen_h, b, 0.0, d.focused, d.close_hover,
+                                        light, scale_f, accent,
+                                    );
+                                }
+                                continue;
+                            }
+
+                            let r_br = if d.corner_free[2] { rmax } else { 0.0 };
+                            let r_bl = if d.corner_free[3] { rmax } else { 0.0 };
+                            if r_br > 0.5 || r_bl > 0.5 {
+                                let radii = [0.0, 0.0, r_br, r_bl];
                                 pipeline.draw_caustic_background(
                                     gl,
                                     size.w,
@@ -317,27 +354,38 @@ pub fn init_winit_backend(
                                     accent,
                                     light_mix,
                                     intensity,
-                                    Some(([*wx, *wy, *ww, *wh], r)),
+                                    Some((c, radii)),
                                 );
                                 pipeline.draw_window_shadow(
-                                    gl, screen_w, screen_h, *wx, *wy, *ww, *wh, r, elevation, true,
+                                    gl,
+                                    screen_w,
+                                    screen_h,
+                                    c[0],
+                                    c[1],
+                                    c[2],
+                                    c[3],
+                                    rmax,
+                                    elevation,
+                                    Some((c, radii)),
+                                );
+                            }
+                            if d.bar_visible {
+                                pipeline.draw_title_bar(
+                                    gl, screen_w, screen_h, b, rmax, d.focused, d.close_hover,
+                                    light, scale_f, accent,
                                 );
                             }
                             pipeline.draw_window_border(
                                 gl,
                                 screen_w,
                                 screen_h,
-                                *wx,
-                                *wy,
-                                *ww,
-                                *wh,
+                                c[0],
+                                c[1],
+                                c[2],
+                                c[3],
                                 border_width,
-                                r,
-                                if *focused {
-                                    active_border
-                                } else {
-                                    inactive_border
-                                },
+                                [rmax, rmax, r_br, r_bl],
+                                border_color(d.focused),
                             );
                         }
                     });
@@ -371,6 +419,24 @@ pub fn init_winit_backend(
         .map_err(|e| anyhow::anyhow!("winit insert_source: {}", e.error))?;
 
     Ok(())
+}
+
+/// Горячие клавиши с Super.
+fn key_action(sym: u32) -> Option<KeyAction> {
+    use xkbcommon::xkb::keysyms as k;
+    Some(match sym {
+        k::KEY_q | k::KEY_Q => KeyAction::CloseFocused,
+        k::KEY_Return | k::KEY_KP_Enter => KeyAction::Terminal,
+        k::KEY_Tab => KeyAction::NextWindow,
+        k::KEY_Left => KeyAction::WorkspacePrev,
+        k::KEY_Right => KeyAction::WorkspaceNext,
+        k::KEY_1 => KeyAction::Workspace(1),
+        k::KEY_2 => KeyAction::Workspace(2),
+        k::KEY_3 => KeyAction::Workspace(3),
+        k::KEY_4 => KeyAction::Workspace(4),
+        k::KEY_5 => KeyAction::Workspace(5),
+        _ => return None,
+    })
 }
 
 fn surface_under(

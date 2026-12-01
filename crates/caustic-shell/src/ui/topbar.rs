@@ -4,7 +4,7 @@ use crate::ui::{Theme, BAR_PAD_BOTTOM, BAR_PAD_SIDE, BAR_PAD_TOP};
 use crate::Message;
 use caustic_common::SnapshotState;
 use iced::alignment::Horizontal;
-use iced::widget::{button, container, row, text, Space};
+use iced::widget::{button, container, mouse_area, row, text, Space};
 use iced::{Alignment, Border, Color, Element, Length, Shadow, Vector};
 
 fn battery_color(t: &Theme, pct: u8, charging: bool) -> Color {
@@ -47,60 +47,75 @@ pub fn view<'a>(
     .spacing(8)
     .align_y(Alignment::Center);
 
-    // Рабочие столы: активный — акцентом, занятые — ярче, пустые — приглушены.
-    let mut workspaces = row![].spacing(4).align_y(Alignment::Center);
-    for id in 1..=5u8 {
-        let is_active = id == active_ws;
-        let occupied = snapshot
+    // Рабочие столы в стиле GNOME: только точки. Показываются активный, занятые и один пустой;
+    // активный — вытянутая акцентная «таблетка». Колесо над точками листает столы.
+    let count_of = |id: u8| -> usize {
+        snapshot
             .and_then(|s| s.workspaces.iter().find(|w| w.id == id))
-            .is_some_and(|w| w.window_count > 0);
-        let r = t.r_small();
-        workspaces = workspaces.push(
-            button(
-                container(text(format!("{id}")).size(12))
-                    .center_x(Length::Fill)
-                    .center_y(Length::Fill),
-            )
-            .width(Length::Fixed(26.0))
-            .height(Length::Fixed(24.0))
-            .padding(0)
-            .on_press(Message::SwitchWorkspace(id))
-            .style(move |_theme, status| {
-                let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-                button::Style {
-                    background: Some(
-                        if is_active {
-                            t.accent
-                        } else if hovered {
-                            t.tint(0.14)
-                        } else if occupied {
-                            t.tint(0.09)
-                        } else {
-                            t.tint(0.04)
-                        }
-                        .into(),
-                    ),
-                    text_color: if is_active {
-                        t.accent_on
-                    } else if occupied {
-                        t.text
-                    } else {
-                        t.text_dim
-                    },
+            .map(|w| w.window_count)
+            .unwrap_or(0)
+    };
+    let first_empty = (1..=5u8).find(|&id| id != active_ws && count_of(id) == 0);
+    let visible: Vec<u8> = (1..=5u8)
+        .filter(|&id| id == active_ws || count_of(id) > 0 || Some(id) == first_empty)
+        .collect();
+
+    let mut workspaces = row![].spacing(2).align_y(Alignment::Center);
+    for id in visible {
+        let is_active = id == active_ws;
+        let occupied = count_of(id) > 0;
+        let dot_w = if is_active { 22.0 } else { 8.0 };
+        let dot_color = if is_active {
+            t.accent
+        } else if occupied {
+            t.tint(0.60)
+        } else {
+            t.tint(0.24)
+        };
+        let dot =
+            container(Space::new(Length::Fixed(dot_w), Length::Fixed(8.0))).style(move |_| {
+                container::Style {
+                    background: Some(dot_color.into()),
                     border: Border {
-                        radius: r.into(),
-                        width: 1.0,
-                        color: if is_active {
-                            t.accent_a(0.75)
-                        } else {
-                            t.tint(if occupied { 0.12 } else { 0.06 })
-                        },
+                        radius: 4.0.into(),
+                        ..Default::default()
                     },
-                    shadow: Shadow::default(),
+                    ..Default::default()
                 }
-            }),
+            });
+        workspaces = workspaces.push(
+            button(container(dot).center_x(Length::Fill).center_y(Length::Fill))
+                .width(Length::Fixed(dot_w + 12.0))
+                .height(Length::Fixed(24.0))
+                .padding(0)
+                .on_press(Message::SwitchWorkspace(id))
+                .style(move |_theme, status| {
+                    let hovered =
+                        matches!(status, button::Status::Hovered | button::Status::Pressed);
+                    button::Style {
+                        background: hovered.then(|| t.tint(0.08).into()),
+                        text_color: t.text,
+                        border: Border {
+                            radius: 8.0.into(),
+                            ..Default::default()
+                        },
+                        shadow: Shadow::default(),
+                    }
+                }),
         );
     }
+    let workspaces = mouse_area(workspaces).on_scroll(move |delta| {
+        let y = match delta {
+            iced::mouse::ScrollDelta::Lines { y, .. }
+            | iced::mouse::ScrollDelta::Pixels { y, .. } => y,
+        };
+        let target = if y < 0.0 {
+            (active_ws + 1).min(5)
+        } else {
+            active_ws.saturating_sub(1).max(1)
+        };
+        Message::SwitchWorkspace(target)
+    });
 
     let mut left_group = row![brand, divider(), workspaces]
         .spacing(12)

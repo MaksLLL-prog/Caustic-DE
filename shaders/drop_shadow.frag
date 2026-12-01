@@ -7,7 +7,7 @@ uniform float u_radius;
 uniform float u_elevation;
 uniform vec2 u_origin;       // левый верхний угол квадра тени в пикселях экрана
 uniform vec4 u_mask_rect;
-uniform float u_mask_radius; // 0 — обычная тень
+uniform vec4 u_mask_radii;  // tl, tr, br, bl; все 0 — обычная тень
 
 out vec4 frag_color;
 
@@ -17,22 +17,23 @@ float rounded_box_sdf(vec2 p, vec2 b, float r) {
 }
 
 
-// Покрытие «угловой заплатки»: 1 — пиксель внутри прямоугольника окна, в угловом квадрате
-// и снаружи скруглённого контура (его нужно закрыть фоном), 0 — остальное.
-float corner_cap_coverage(vec2 px, vec4 rect, float radius) {
-    vec2 rel = px - rect.xy;
-    vec2 edge = min(rel, rect.zw - rel);
-    if (edge.x < 0.0 || edge.y < 0.0 || edge.x > radius + 1.0 || edge.y > radius + 1.0) return 0.0;
-    vec2 c = rect.xy + rect.zw * 0.5;
-    vec2 q = abs(px - c) - rect.zw * 0.5 + vec2(radius);
-    float d = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - radius;
+// Покрытие «угловой заплатки»: пиксель внутри прямоугольника окна, в угловом квадрате
+// и снаружи скруглённого контура (его нужно закрыть фоном). Радиусы: tl, tr, br, bl.
+float corner_cap_coverage(vec2 px, vec4 rect, vec4 radii) {
+    vec2 half_size = rect.zw * 0.5;
+    vec2 p = px - (rect.xy + half_size);
+    float r = p.x < 0.0 ? (p.y < 0.0 ? radii.x : radii.w) : (p.y < 0.0 ? radii.y : radii.z);
+    if (r <= 0.0) return 0.0;
+    vec2 q = abs(p) - half_size + vec2(r);
+    if (q.x < -1.0 || q.y < -1.0 || abs(p.x) > half_size.x + 1.0 || abs(p.y) > half_size.y + 1.0) return 0.0;
+    float d = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
     return smoothstep(-0.5, 0.5, d);
 }
 
 void main() {
     float cap = 1.0;
-    if (u_mask_radius > 0.0) {
-        cap = corner_cap_coverage(v_pixel_pos + u_origin, u_mask_rect, u_mask_radius);
+    if (any(greaterThan(u_mask_radii, vec4(0.0)))) {
+        cap = corner_cap_coverage(v_pixel_pos + u_origin, u_mask_rect, u_mask_radii);
         if (cap <= 0.001) discard;
     }
     vec2 half_size = max(u_size * 0.5 - vec2(u_elevation), vec2(1.0));

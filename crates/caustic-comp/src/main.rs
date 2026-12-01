@@ -5,6 +5,7 @@ mod ipc_server;
 mod protocols;
 mod render;
 mod state;
+mod window_mgmt;
 
 use anyhow::Result;
 use calloop::{generic::Generic, EventLoop, Interest, Mode, PostAction};

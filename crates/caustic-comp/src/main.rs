@@ -83,7 +83,13 @@ fn main() -> Result<()> {
     ipc_server::register_ipc_source(&event_loop.handle(), &ipc_path)?;
 
     let loop_signal = event_loop.get_signal();
+    // Watcher только помечает конфиг «изменённым»; настоящая перезагрузка — в цикле событий ниже,
+    // иначе правки из caustic-settings не попадали бы в состояние композитора.
+    let config_dirty = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let dirty_flag = std::sync::Arc::clone(&config_dirty);
+    let reload_path = config_path.clone();
     let _watcher = ConfigWatcher::start(config_path, move |_updated| {
+        dirty_flag.store(true, std::sync::atomic::Ordering::SeqCst);
         loop_signal.wakeup();
     })
     .ok();
@@ -109,6 +115,12 @@ fn main() -> Result<()> {
 
     info!("Wayland-сокет готов: {}", socket_name);
     event_loop.run(None, &mut state, |comp_state| {
+        if config_dirty.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            match CausticConfig::load_from_file(&reload_path) {
+                Ok(fresh) => comp_state.config = fresh,
+                Err(err) => warn!("Конфиг не применён: {err:#}"),
+            }
+        }
         comp_state.space.refresh();
         comp_state.flush_clients();
     })?;

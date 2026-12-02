@@ -11,6 +11,7 @@ use iced::{Alignment, Border, Color, Element, Length, Shadow, Vector};
 struct DockItem {
     icon: IconKind,
     cmd: &'static str,
+    papirus: &'static [&'static str],
     label: &'static str,
     /// app_id окон, относящихся к этому пункту (без учёта регистра)
     app_ids: &'static [&'static str],
@@ -23,6 +24,7 @@ const ITEMS: [DockItem; 6] = [
     DockItem {
         icon: IconKind::Folder,
         cmd: "@files",
+        papirus: &["system-file-manager", "org.xfce.thunar", "thunar", "folder"],
         label: "Файлы",
         app_ids: &["thunar", "org.gnome.nautilus", "dolphin", "pcmanfm", "nemo"],
         title_hint: None,
@@ -31,6 +33,7 @@ const ITEMS: [DockItem; 6] = [
     DockItem {
         icon: IconKind::Notes,
         cmd: "@editor",
+        papirus: &["accessories-text-editor", "org.xfce.mousepad", "mousepad"],
         label: "Заметки",
         app_ids: &[
             "mousepad",
@@ -45,6 +48,7 @@ const ITEMS: [DockItem; 6] = [
     DockItem {
         icon: IconKind::Terminal,
         cmd: "@terminal",
+        papirus: &["utilities-terminal", "org.xfce.terminal", "foot"],
         label: "Терминал",
         app_ids: &[
             "alacritty",
@@ -62,6 +66,7 @@ const ITEMS: [DockItem; 6] = [
     DockItem {
         icon: IconKind::Monitor,
         cmd: "@monitor",
+        papirus: &["utilities-system-monitor", "gnome-system-monitor"],
         label: "Системный монитор",
         app_ids: &[],
         title_hint: Some("btop"),
@@ -70,6 +75,7 @@ const ITEMS: [DockItem; 6] = [
     DockItem {
         icon: IconKind::Settings,
         cmd: "@settings",
+        papirus: &["preferences-system", "org.gnome.Settings", "systemsettings"],
         label: "Настройки",
         app_ids: &[],
         title_hint: Some("caustic.toml"),
@@ -78,6 +84,7 @@ const ITEMS: [DockItem; 6] = [
     DockItem {
         icon: IconKind::Launcher,
         cmd: "@launcher",
+        papirus: &["view-app-grid", "applications-all", "start-here"],
         label: "Приложения",
         app_ids: &["fuzzel", "wofi", "rofi"],
         title_hint: None,
@@ -135,11 +142,21 @@ pub fn view<'a>(t: &'a Theme, snapshot: Option<&'a SnapshotState>) -> Element<'a
 
         // Нейтральное стекло; акцент — только у приложения в фокусе.
         let tile = button(
-            container(icons::view(
-                item.icon,
-                (t.tile * 0.5).round(),
-                if active { t.accent } else { t.text },
-            ))
+            container(match crate::ui::papirus::handle(item.papirus) {
+                Some(h) => {
+                    let side = (t.tile * 0.68).round();
+                    Element::from(
+                        iced::widget::svg(h)
+                            .width(Length::Fixed(side))
+                            .height(Length::Fixed(side)),
+                    )
+                }
+                None => icons::view(
+                    item.icon,
+                    (t.tile * 0.5).round(),
+                    if active { t.accent } else { t.text },
+                ),
+            })
             .width(Length::Fixed(t.tile))
             .height(Length::Fixed(t.tile))
             .center_x(Length::Fill)

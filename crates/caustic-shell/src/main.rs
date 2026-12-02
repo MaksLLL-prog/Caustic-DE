@@ -24,6 +24,7 @@ fn main() -> Result<()> {
             start_mode: StartMode::Active,
             ..Default::default()
         },
+        default_font: ui::FONT,
         ..Default::default()
     };
 
@@ -48,6 +49,7 @@ struct CausticShell {
     config_mtime: Option<std::time::SystemTime>,
     clock_label: String,
     dock_id: Option<Id>,
+    cc_id: Option<Id>,
 }
 
 #[to_layer_message(multi)]
@@ -59,6 +61,11 @@ pub enum Message {
     LockSession,
     SetVolume(u8),
     SpawnApp(String),
+    ToggleControlCenter,
+    ToggleMute,
+    ToggleTheme,
+    OpenSettings,
+    LockFromCenter,
     Tick,
     SnapshotLoaded(SnapshotState, String),
     SysInfoLoaded(services::sysinfo::SysInfo),
@@ -93,6 +100,7 @@ impl CausticShell {
                 config_mtime: config_mtime(),
                 clock_label: read_clock_label(),
                 dock_id: Some(dock_id),
+                cc_id: None,
             },
             Task::batch([
                 spawn_dock,
@@ -135,6 +143,9 @@ impl CausticShell {
         if self.dock_id == Some(id) {
             self.dock_id = None;
         }
+        if self.cc_id == Some(id) {
+            self.cc_id = None;
+        }
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -174,6 +185,48 @@ impl CausticShell {
                 }
                 Task::none()
             }
+            Message::ToggleControlCenter => {
+                if let Some(id) = self.cc_id.take() {
+                    return Task::done(Message::RemoveWindow(id));
+                }
+                let id = Id::unique();
+                self.cc_id = Some(id);
+                Task::done(Message::NewLayerShell {
+                    settings: NewLayerShellSettings {
+                        size: Some((ui::control_center::WIDTH, ui::control_center::HEIGHT)),
+                        exclusive_zone: None,
+                        anchor: Anchor::Top | Anchor::Right,
+                        layer: Layer::Overlay,
+                        // зона панели уже вычтена композитором, поэтому отступ сверху небольшой
+                        margin: Some((2, 8, 0, 0)),
+                        keyboard_interactivity: KeyboardInteractivity::None,
+                        use_last_output: false,
+                        ..Default::default()
+                    },
+                    id,
+                })
+            }
+            Message::ToggleMute => {
+                services::audio::toggle_mute();
+                if let Some(v) = self.sys.volume.as_mut() {
+                    v.muted = !v.muted;
+                }
+                Task::none()
+            }
+            Message::ToggleTheme => {
+                toggle_theme_in_config();
+                self.reload_theme_if_changed();
+                Task::none()
+            }
+            Message::OpenSettings => {
+                let close = self.cc_id.take().map(|id| Task::done(Message::RemoveWindow(id)));
+                let _ = self.update(Message::SpawnApp("@settings".into()));
+                close.unwrap_or_else(Task::none)
+            }
+            Message::LockFromCenter => {
+                let _ = ipc_client::lock_session();
+                Task::none()
+            }
             Message::Tick => {
                 self.reload_theme_if_changed();
                 Task::batch([
@@ -197,6 +250,9 @@ impl CausticShell {
     }
 
     fn view(&self, id: Id) -> Element<'_, Message> {
+        if self.cc_id == Some(id) {
+            return ui::control_center::view(&self.theme, &self.sys);
+        }
         if self.dock_id == Some(id) {
             return ui::dock::view(&self.theme, self.snapshot.as_ref());
         }
@@ -206,6 +262,20 @@ impl CausticShell {
             &self.sys,
             &self.clock_label,
         )
+    }
+}
+
+/// Переключает dark/light в caustic.toml; композитор и оболочка подхватывают изменение сами.
+fn toggle_theme_in_config() {
+    let path = caustic_common::CausticConfig::default_path();
+    if let Ok(mut cfg) = caustic_common::CausticConfig::load_from_file(&path) {
+        cfg.appearance.theme_mode = if cfg.appearance.theme_mode == "light" { "dark" } else { "light" }.into();
+        if let Ok(raw) = toml::to_string_pretty(&cfg) {
+            let tmp = path.with_extension("toml.tmp");
+            if std::fs::write(&tmp, raw).is_ok() {
+                let _ = std::fs::rename(&tmp, &path);
+            }
+        }
     }
 }
 

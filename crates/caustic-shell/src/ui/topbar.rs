@@ -40,12 +40,15 @@ pub fn view<'a>(
         })
     };
 
-    let brand = row![
-        icons::view(IconKind::CausticLogo, 16.0, t.accent),
-        text("Caustic").size(13).color(t.text),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
+    let brand = mouse_area(
+        row![
+            icons::view(IconKind::CausticLogo, 16.0, t.accent),
+            text("Caustic").size(13).color(t.text),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    )
+    .on_press(Message::OpenSettings);
 
     // Рабочие столы в стиле GNOME: только точки. Показываются активный, занятые и один пустой;
     // активный — вытянутая акцентная «таблетка». Колесо над точками листает столы.
@@ -190,7 +193,7 @@ pub fn view<'a>(
     }
 
     let pill_r = t.r_small() + 1.0;
-    let system_pill = container(items)
+    let system_pill = mouse_area(container(items)
         .padding([3, 12])
         .style(move |_| container::Style {
             background: Some(t.tint(0.05).into()),
@@ -200,7 +203,8 @@ pub fn view<'a>(
                 color: t.tint(0.08),
             },
             ..Default::default()
-        });
+        }))
+    .on_press(Message::ToggleControlCenter);
 
     let lock_r = t.r_small();
     let lock_btn = button(

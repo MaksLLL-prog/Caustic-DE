@@ -54,8 +54,16 @@ pub struct AppearanceConfig {
     /// Яркость линий каустики на фоне (1.0 — по умолчанию, 0.0 — без каустики).
     #[serde(default = "default_caustic_speed")]
     pub caustic_intensity: f32,
+    /// Путь к картинке обоев; пустая строка — живая каустика.
     #[serde(default)]
     pub wallpaper: String,
+    /// Радиус скругления углов экрана (0 — выключено).
+    #[serde(default = "default_screen_corner_radius")]
+    pub screen_corner_radius: f32,
+}
+
+fn default_screen_corner_radius() -> f32 {
+    14.0
 }
 
 fn default_theme_mode() -> String {

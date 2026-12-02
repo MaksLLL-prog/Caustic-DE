@@ -81,6 +81,17 @@ pub fn resolve(spec: &str) -> Result<String, String> {
             .and_then(terminal)
             .ok_or_else(|| "нужны монитор (btop/htop) и терминал: sudo pacman -S btop foot".into()),
         "@settings" => {
+            // Графические настройки: рядом с текущим бинарником или в PATH.
+            if let Some(exe) = std::env::current_exe()
+                .ok()
+                .and_then(|e| e.parent().map(|d| d.join("caustic-settings")))
+                .filter(|p| p.is_file())
+            {
+                return Ok(format!("'{}'", exe.to_string_lossy().replace('\'', "'\\''")));
+            }
+            if first(&["caustic-settings"]).is_some() {
+                return Ok("caustic-settings".to_string());
+            }
             let path = config_path();
             if let Some(c) = first(&TUI_EDITORS).and_then(|ed| terminal(&format!("{ed} {path}"))) {
                 Ok(c)

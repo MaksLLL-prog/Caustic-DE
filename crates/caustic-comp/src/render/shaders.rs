@@ -11,6 +11,11 @@ pub struct CausticShaderPipeline {
     pub shadow_program: Program,
     pub border_program: Program,
     pub title_bar_program: Program,
+    pub wallpaper_program: Program,
+    pub screen_corners_program: Program,
+    /// Текущие обои и путь, из которого они загружены.
+    pub wallpaper: Option<(String, super::wallpaper::WallpaperTexture)>,
+    failed_wallpaper: String,
     quad_vao: VertexArray,
     quad_vbo: Buffer,
 }
@@ -26,6 +31,8 @@ impl CausticShaderPipeline {
         let shadow_frag = include_str!("../../../../shaders/drop_shadow.frag");
         let border_frag = include_str!("../../../../shaders/window_border.frag");
         let title_frag = include_str!("../../../../shaders/title_bar.frag");
+        let wall_frag = include_str!("../../../../shaders/wallpaper.frag");
+        let corners_frag = include_str!("../../../../shaders/screen_corners.frag");
 
         // Единичный квад [0..1, 0..1]: (a_pos.x, a_pos.y, a_uv.x, a_uv.y)
         #[rustfmt::skip]
@@ -70,6 +77,10 @@ impl CausticShaderPipeline {
             shadow_program: link_program(gl, vert, shadow_frag)?,
             border_program: link_program(gl, vert, border_frag)?,
             title_bar_program: link_program(gl, vert, title_frag)?,
+            wallpaper_program: link_program(gl, vert, wall_frag)?,
+            screen_corners_program: link_program(gl, vert, corners_frag)?,
+            wallpaper: None,
+            failed_wallpaper: String::new(),
             quad_vao,
             quad_vbo,
         })
@@ -101,6 +112,41 @@ impl CausticShaderPipeline {
             gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
         } else {
             gl.disable(glow::BLEND);
+        }
+
+        if let Some((_, wp)) = &self.wallpaper {
+            let prog = self.wallpaper_program;
+            gl.use_program(Some(prog));
+            if let Some(loc) = gl.get_uniform_location(prog, "u_projection") {
+                gl.uniform_matrix_4_f32_slice(Some(&loc), false, &proj);
+            }
+            if let Some(loc) = gl.get_uniform_location(prog, "u_size") {
+                gl.uniform_2_f32(Some(&loc), w, h);
+            }
+            if let Some(loc) = gl.get_uniform_location(prog, "u_resolution") {
+                gl.uniform_2_f32(Some(&loc), w, h);
+            }
+            if let Some(loc) = gl.get_uniform_location(prog, "u_tex_size") {
+                gl.uniform_2_f32(Some(&loc), wp.width, wp.height);
+            }
+            let (rect, mr) = mask.unwrap_or(([0.0; 4], [0.0; 4]));
+            if let Some(loc) = gl.get_uniform_location(prog, "u_mask_rect") {
+                gl.uniform_4_f32(Some(&loc), rect[0], rect[1], rect[2], rect[3]);
+            }
+            if let Some(loc) = gl.get_uniform_location(prog, "u_mask_radii") {
+                gl.uniform_4_f32(Some(&loc), mr[0], mr[1], mr[2], mr[3]);
+            }
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(wp.texture));
+            if let Some(loc) = gl.get_uniform_location(prog, "u_tex") {
+                gl.uniform_1_i32(Some(&loc), 0);
+            }
+            gl.bind_vertex_array(Some(self.quad_vao));
+            gl.draw_arrays(glow::TRIANGLES, 0, 6);
+            gl.bind_vertex_array(None);
+            gl.bind_texture(glow::TEXTURE_2D, None);
+            gl.use_program(None);
+            return;
         }
 
         gl.use_program(Some(self.caustic_bg_program));
@@ -295,6 +341,65 @@ impl CausticShaderPipeline {
         set1("u_hover_close", if hover_close { 1.0 } else { 0.0 });
         set1("u_light", if light { 1.0 } else { 0.0 });
         set1("u_scale", scale);
+        gl.bind_vertex_array(Some(self.quad_vao));
+        gl.draw_arrays(glow::TRIANGLES, 0, 6);
+        gl.bind_vertex_array(None);
+        gl.use_program(None);
+    }
+
+    /// Синхронизирует обои с конфигом (пусто — каустика). Ошибку загрузки логирует один раз.
+    pub unsafe fn sync_wallpaper(&mut self, gl: &Context, path: &str) {
+        let cur = self.wallpaper.as_ref().map(|(p, _)| p.as_str()).unwrap_or("");
+        if cur == path || self.failed_wallpaper == path {
+            return;
+        }
+        self.failed_wallpaper.clear();
+        if let Some((_, old)) = self.wallpaper.take() {
+            gl.delete_texture(old.texture);
+        }
+        if path.is_empty() {
+            return;
+        }
+        let full = if let Some(rest) = path.strip_prefix("~/") {
+            std::env::var("HOME").map(|h| format!("{h}/{rest}")).unwrap_or_else(|_| path.to_string())
+        } else {
+            path.to_string()
+        };
+        match super::wallpaper::load(gl, std::path::Path::new(&full)) {
+            Ok(t) => self.wallpaper = Some((path.to_string(), t)),
+            Err(err) => {
+                tracing::warn!("Обои не загружены: {err:#}");
+                // запоминаем путь с пустой «заглушкой», чтобы не повторять попытки каждый кадр
+                self.failed_wallpaper = path.to_string();
+            }
+        }
+    }
+
+    /// Скругление углов экрана: чёрные углы поверх всего.
+    pub unsafe fn draw_screen_corners(&self, gl: &Context, w: i32, h: i32, radius: f32) {
+        if radius < 0.5 {
+            return;
+        }
+        let (wf, hf) = (w.max(1) as f32, h.max(1) as f32);
+        let proj = ortho_rect(0.0, 0.0, wf, hf, wf, hf);
+        let prog = self.screen_corners_program;
+        gl.viewport(0, 0, w, h);
+        gl.disable(glow::SCISSOR_TEST);
+        gl.enable(glow::BLEND);
+        gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+        gl.use_program(Some(prog));
+        if let Some(loc) = gl.get_uniform_location(prog, "u_projection") {
+            gl.uniform_matrix_4_f32_slice(Some(&loc), false, &proj);
+        }
+        if let Some(loc) = gl.get_uniform_location(prog, "u_size") {
+            gl.uniform_2_f32(Some(&loc), wf, hf);
+        }
+        if let Some(loc) = gl.get_uniform_location(prog, "u_resolution") {
+            gl.uniform_2_f32(Some(&loc), wf, hf);
+        }
+        if let Some(loc) = gl.get_uniform_location(prog, "u_radius") {
+            gl.uniform_1_f32(Some(&loc), radius);
+        }
         gl.bind_vertex_array(Some(self.quad_vao));
         gl.draw_arrays(glow::TRIANGLES, 0, 6);
         gl.bind_vertex_array(None);

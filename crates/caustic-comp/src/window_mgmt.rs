@@ -106,12 +106,15 @@ impl CausticState {
 
     fn card_of(&self, w: &Window) -> Option<(Rectangle<i32, Logical>, Rectangle<i32, Logical>)> {
         let g = self.space.element_geometry(w)?;
+        // Клиенты с собственным заголовком (GTK3 и др., без xdg-decoration) — свои рисуют сами:
+        // серверную полосу им не добавляем, иначе заголовок получается двойной.
+        let th = if client_draws_title(w) { 0 } else { TITLE_H };
         let mut card = g;
-        card.loc.y -= TITLE_H;
-        card.size.h += TITLE_H;
+        card.loc.y -= th;
+        card.size.h += th;
         let mut bar = g;
-        bar.loc.y -= TITLE_H;
-        bar.size.h = TITLE_H;
+        bar.loc.y -= th;
+        bar.size.h = th;
         Some((card, bar))
     }
 
@@ -137,7 +140,7 @@ impl CausticState {
             padded.size.w += 12;
             padded.size.h += 12;
             let clean = !above.iter().any(|c| overlaps(&padded, c));
-            let bar_visible = !above.iter().any(|c| overlaps(&bar, c));
+            let bar_visible = bar.size.h > 0 && !above.iter().any(|c| overlaps(&bar, c));
 
             let others: Vec<&Rectangle<i32, Logical>> = cards
                 .iter()
@@ -421,4 +424,11 @@ impl CausticState {
             },
         }
     }
+}
+
+fn client_draws_title(w: &Window) -> bool {
+    use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
+    w.toplevel()
+        .map(|t| t.current_state().decoration_mode != Some(Mode::ServerSide))
+        .unwrap_or(false)
 }

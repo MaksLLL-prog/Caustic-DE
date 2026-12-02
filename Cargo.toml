@@ -4,6 +4,8 @@ members = [
     "crates/caustic-common",
     "crates/caustic-comp",
     "crates/caustic-shell",
+    "crates/caustic-ui",
+    "crates/caustic-settings",
     "crates/causticctl",
 ]
 
@@ -35,7 +37,7 @@ xkbcommon = { version = "0.8", features = ["wayland"] }
 pam = "0.7"
 
 # UI оболочки, системные сервисы, звук и screencast
-iced = { version = "0.13", features = ["tokio", "wgpu", "svg", "advanced"] }
+iced = { version = "0.13", features = ["tokio", "wgpu", "svg", "image", "advanced"] }
 iced_layershell = "0.13"
 zbus = { version = "4.4", features = ["tokio"] }
 pipewire = "0.10"
@@ -53,6 +55,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 anyhow = "1.0"
 thiserror = "1.0"
 dirs = "5.0"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 
 [profile.release]
 opt-level = 3

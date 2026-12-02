@@ -80,6 +80,12 @@ pub fn init_winit_backend(
         size.w, size.h, scale
     );
 
+    // Во весь экран без растяжения: размер окна меняется, а вывод получает его родной размер.
+    if std::env::var_os("CAUSTIC_WINDOWED").is_none() {
+        backend
+            .window()
+            .set_fullscreen(Some(smithay::reexports::winit::window::Fullscreen::Borderless(None)));
+    }
     backend.window().request_redraw();
     let mut shaders: Option<CausticShaderPipeline> = None;
 
@@ -281,6 +287,12 @@ pub fn init_winit_backend(
                     }
                 };
 
+                let wallpaper_path = comp_state.config.appearance.wallpaper.clone();
+                if let Some(ref mut pipeline) = shaders {
+                    let _ = backend.renderer().with_context(|gl| unsafe {
+                        pipeline.sync_wallpaper(gl, &wallpaper_path);
+                    });
+                }
                 if let Some(ref pipeline) = shaders {
                     let _ = backend.renderer().with_context(|gl| unsafe {
                         pipeline.draw_caustic_background(
@@ -388,6 +400,13 @@ pub fn init_winit_backend(
                                 border_color(d.focused),
                             );
                         }
+                    });
+                }
+
+                if let Some(ref pipeline) = shaders {
+                    let screen_r = comp_state.config.appearance.screen_corner_radius * scale_f;
+                    let _ = backend.renderer().with_context(|gl| unsafe {
+                        pipeline.draw_screen_corners(gl, size.w, size.h, screen_r);
                     });
                 }
 

@@ -1,16 +1,15 @@
-use pipewire as pw;
-use tracing::info;
+use std::process::Command;
 
+/// Громкость выходного устройства по умолчанию (0–100 %) через WirePlumber.
 pub fn set_default_sink_volume(volume_pct: u8) {
-    let clamped = volume_pct.min(100);
-    std::thread::spawn(move || {
-        pw::init();
-        if let Ok(mainloop) = pw::main_loop::MainLoopRc::new(None) {
-            if let Ok(context) = pw::context::ContextRc::new(&mainloop, None) {
-                if let Ok(_core) = context.connect_rc(None) {
-                    info!("PipeWire: установлена громкость {clamped}%");
-                }
-            }
-        }
-    });
+    let v = format!("{:.2}", f32::from(volume_pct.min(100)) / 100.0);
+    let _ = Command::new("wpctl")
+        .args(["set-volume", "@DEFAULT_AUDIO_SINK@", &v])
+        .spawn();
+}
+
+pub fn toggle_mute() {
+    let _ = Command::new("wpctl")
+        .args(["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
+        .spawn();
 }

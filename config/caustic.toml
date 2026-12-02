@@ -22,6 +22,8 @@ accent_color = "#38BDF8"
 active_border = "#38BDF8"
 inactive_border = "#242B38"
 caustic_speed = 1.0
+screen_corner_radius = 14.0 # скругление углов экрана
+wallpaper = "" # путь к картинке; пусто — живая каустика (удобнее выбирать в caustic-settings)
 caustic_intensity = 1.0 # яркость линий каустики на фоне (0.0 — выключено)
 
 [shaders]

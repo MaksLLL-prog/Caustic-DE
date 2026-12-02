@@ -1,0 +1,9 @@
+[package]
+name = "caustic-ui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+caustic-common = { path = "../caustic-common" }
+iced.workspace = true
+dirs.workspace = true

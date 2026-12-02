@@ -1,222 +1,210 @@
-<div align="center">
-  <img width="680" alt="Caustic-DE Logo" src="https://github.com/user-attachments/assets/3fc0dfdf-a050-4b41-8517-0a647a28f26f" />
+ <div align="center">
 
-# 
-**A desktop that feels right.**  
-<sub>Fast. Convenient. Beautiful.</sub>
+<img width="640" alt="Caustic-DE Logo" src="https://github.com/user-attachments/assets/3fc0dfdf-a050-4b41-8517-0a647a28f26f" />
+
+#
+
+### A desktop that feels right.
+
+**Fast. Convenient. Beautiful.**
+
+A native Wayland desktop environment for Arch Linux, built in Rust.
 
 <p>
-  A native Wayland desktop environment for Arch Linux, built from the ground up in Rust.
+  <img src="https://img.shields.io/badge/Version-0.2.7-9B78F5?style=flat-square" alt="Version">
+  <img src="https://img.shields.io/badge/Status-Early%20Alpha-D97706?style=flat-square" alt="Status">
+  <img src="https://img.shields.io/badge/Wayland-Native-38BDF8?style=flat-square" alt="Wayland">
+  <img src="https://img.shields.io/badge/Arch%20Linux-Target-1793D1?style=flat-square" alt="Arch Linux">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-4b9b80?style=flat-square" alt="License"></a>
 </p>
 
 <p>
-  <a href="https://github.com/MaksLLL-prog/Caustic-DE">
-    <img src="https://img.shields.io/badge/Project-Caustic--DE-273449?style=flat-square" alt="Project">
-  </a>
-  <img src="https://img.shields.io/badge/Version-0.2.7-647bdb?style=flat-square" alt="Version">
-  <img src="https://img.shields.io/badge/Status-Early%20Alpha-orange?style=flat-square" alt="Status">
-  <img src="https://img.shields.io/badge/Wayland-Native-4b9b80?style=flat-square" alt="Wayland">
-  <a href="LICENSE">
-    <img src="https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square" alt="License">
-  </a>
-</p>
-
-<p>
-  <a href="#the-desktop-experience">Experience</a> &nbsp;·&nbsp;
-  <a href="#built-in-features">Features</a> &nbsp;·&nbsp;
-  <a href="#customization">Customization</a> &nbsp;·&nbsp;
-  <a href="#under-the-hood">Architecture</a> &nbsp;·&nbsp;
-  <a href="#installation">Installation</a> &nbsp;·&nbsp;
-  <a href="#development">Roadmap</a>
+  <a href="https://caustic-website-omega.vercel.app/"><strong>Website</strong></a> ·
+  <a href="https://caustic-website-omega.vercel.app/en/devlog">Devlog</a> ·
+  <a href="https://caustic-website-omega.vercel.app/en/roadmap">Roadmap</a> ·
+  <a href="https://caustic-website-omega.vercel.app/en/documentation">Documentation</a> ·
+  <a href="https://github.com/MaksLLL-prog/Caustic-DE/issues">Issues</a>
 </p>
 
 <br>
 
-<img src="https://github.com/user-attachments/assets/9aacd21a-7c05-438d-a470-7f2c14d62e07" width="100%" alt="Caustic-DE Desktop">
+<img src="https://github.com/user-attachments/assets/9aacd21a-7c05-438d-a470-7f2c14d62e07" width="100%" alt="Caustic DE Desktop">
 
 </div>
 
 ---
 
-## What is Caustic?
+## About
 
-**Caustic-DE is a desktop environment built around a simple idea: the desktop should work with you, not get in your way.**
+Caustic DE is an independent desktop environment for Linux, built around a straightforward idea:
 
-Designed for Arch Linux and built in Rust, Caustic brings together a custom Wayland compositor, a dedicated desktop shell, and its own command-line utilities. These components are developed as parts of one environment, with a shared approach to interaction, appearance, and system integration.
+**The desktop should feel like one coherent environment — not a collection of unrelated tools.**
 
-Caustic runs directly on Wayland without XWayland and provides its own display management and composition infrastructure.
+Built specifically for Arch Linux, Caustic combines a custom Wayland compositor, desktop shell, graphical settings application, and command-line utilities into one Rust workspace.
 
-The goal is to create a desktop that feels cohesive from the moment you start using it: applications are easy to access, workspaces help keep activities organized, and visual elements follow a consistent design language.
+Instead of relying on an existing desktop shell or compositor, Caustic develops its own display, window composition, and desktop interaction layers.
 
-<table>
-  <tr>
-    <td width="33.3%" valign="top">
-      <strong>Fast</strong><br>
-      <sub>Efficient Rust components, hardware-accelerated rendering, and a focus on responsive interactions.</sub>
-    </td>
-    <td width="33.3%" valign="top">
-      <strong>Convenient</strong><br>
-      <sub>A straightforward desktop layout, accessible controls, and a unified workspace experience.</sub>
-    </td>
-    <td width="33.3%" valign="top">
-      <strong>Beautiful</strong><br>
-      <sub>Carefully balanced geometry, translucent surfaces, subtle lighting, and smooth transitions.</sub>
-    </td>
-  </tr>
-</table>
+The project focuses on three principles:
 
----
+| | Principle | Approach |
+|:--:|:--|:--|
+| <img src="https://cdn.simpleicons.org/speedtest/9B78F5" width="24" alt="Speed"> | **Fast** | Efficient native components and hardware-accelerated rendering. |
+| <img src="https://cdn.simpleicons.org/target/9B78F5" width="24" alt="Convenience"> | **Convenient** | Clear controls, accessible settings, and a unified workspace. |
+| <img src="https://cdn.simpleicons.org/figma/9B78F5" width="24" alt="Design"> | **Beautiful** | Consistent geometry, thoughtful visual effects, and smooth transitions. |
 
 ## The Desktop Experience
 
-Caustic is designed as one connected desktop experience. The panel, dock, workspaces, and visual effects are intended to feel like parts of the same system rather than separate applications.
+Caustic brings its desktop elements together through a shared visual system, `caustic-ui`.
 
-### A Workspace That Stays Out of Your Way
+### Workspace
 
-The desktop layout combines a compact top panel with a dedicated bottom dock.
+- **Top panel** — Caustic launcher, workspace navigation, clock, and system indicators.
+- **Control Center** — quick access to audio controls, appearance, screen lock, Wi-Fi, battery status, and settings.
+- **Bottom dock** — pinned applications and system utilities.
+- **Workspaces** — switch between workspaces using clickable or scrollable indicators.
+- **Window decorations** — custom titlebars, rounded corners, focus highlights, and window controls.
 
-- **Top panel** — workspace navigation, clock, system indicators, and session controls.
-- **Bottom dock** — convenient access to applications and system utilities.
-- **Workspaces** — separate activities and keep open work organized.
+### Appearance
 
-The emphasis is on keeping frequently used controls within reach without taking attention away from the applications themselves.
+The interface is designed around restrained geometry, depth, and consistent styling.
 
-### One Consistent Visual Language
-
-Caustic's appearance is built around depth, geometry, and restraint. Instead of relying on excessive decoration, it uses a consistent set of visual elements throughout the desktop.
-
-- Dark and light appearance modes.
+- Dark and light themes.
 - Configurable accent colors.
-- Rounded interface elements and translucent surfaces.
-- Background blur and subtle lighting effects.
-- Smooth visual transitions.
+- Adjustable window and screen corner rounding.
+- Custom image wallpapers: PNG, JPEG, and WebP.
+- Animated GLSL caustic shaders.
+- Translucent surfaces, background blur, and specular highlights.
 
-The result is intended to feel cohesive, readable, and visually balanced.
+### Application Discovery
 
-### Your Linux Applications
+Caustic searches the system `PATH` for common Linux applications, including terminals, file managers, editors, system monitors, and launchers.
 
-A desktop environment should work with the tools you already use.
-
-Caustic's role-based application discovery searches your system's `PATH` for common utilities, including terminals, file managers, text editors, system monitors, and application launchers.
-
-When a terminal-based utility is launched, Caustic can open it inside a detected terminal emulator.
+Applications are discovered by role. Terminal-based utilities can be launched inside a detected terminal emulator. The `@settings` role prioritizes `caustic-settings` and falls back to a text configuration editor.
 
 ---
 
-## Built-in Features
+## Features
 
 ### Native Wayland Compositor
 
-At the heart of Caustic is **`caustic-comp`**, a custom Wayland compositor written in Rust.
+`caustic-comp` is Caustic's own compositor, written in Rust and powered by [Smithay](https://github.com/Smithay/smithay).
 
-Rather than placing a desktop shell on top of an existing compositor, Caustic develops its own display and composition stack. This gives the project direct control over window composition, display management, and desktop-level effects.
+It manages the display backend, window composition, workspaces, input, and graphical effects.
 
 | Display & Hardware | Development & Testing |
 |:--|:--|
 | Native Wayland operation without XWayland | Nested `winit` backend |
-| DRM/KMS hardware display backend | Testing inside an existing graphical session |
-| Multi-monitor support | Run in a separate window without switching TTYs |
-| HiDPI and fractional scaling | |
-| VRR / Adaptive Sync | |
-| High-refresh-rate configurations, including 120 Hz and 144 Hz | |
+| Direct DRM/KMS output | Windowed mode with `CAUSTIC_WINDOWED=1` |
+| Multi-monitor support | Run inside an existing graphical session |
+| HiDPI and fractional scaling | Live configuration reload |
+| VRR / Adaptive Sync | Native fullscreen mode by default |
+| 120 Hz / 144 Hz configurations | |
 
-### GPU-Accelerated Visual Effects
+### GPU Rendering & Effects
 
-Caustic uses custom GLSL shaders to create its graphical effects.
+Caustic uses OpenGL and custom GLSL shaders for its graphical pipeline.
 
-Current capabilities include:
-
-- Background blur with configurable intensity.
+- Animated caustic shaders.
+- Configurable background blur.
 - Dual-Kawase blur for the lock screen.
 - Specular highlights.
-- Smooth graphical transitions.
-
-These effects are part of the desktop's visual pipeline and help maintain a consistent appearance across the interface.
+- Rounded surfaces and subtle borders.
 
 ### Screen Capture
 
-Screen capture is integrated into the compositor rather than being treated as an unrelated desktop utility.
+Screen capture functionality is integrated into the compositor and controlled through `causticctl`.
 
-- `wlr-screencopy` for screenshot capture.
-- PipeWire-based screen capture streaming.
-- Screenshot and stream controls through `causticctl`.
+- `wlr-screencopy` screenshot capture.
+- PipeWire-based screen streaming.
 
-### Native Screen Lock
+### Session Lock
 
-Caustic implements a Wayland session lock using `ext-session-lock-v1`.
+Caustic implements a native Wayland session lock using `ext-session-lock-v1`.
 
 - Dedicated lock screen.
-- PAM-based password authentication.
-- Configurable PAM authentication service.
+- PAM authentication.
 - Dual-Kawase background blur.
+
+### Keyboard & Mouse Shortcuts
+
+| Shortcut | Action |
+|:--|:--|
+| `Super + Q` | Close focused window |
+| `Super + 1..5` | Switch to workspace 1–5 |
+| `Super + Left / Right` | Switch workspace |
+| `Super + Enter` | Open detected terminal |
+| `Super + Tab` | Cycle through open windows |
+| Titlebar drag | Move window |
+| `Super` or `Alt` + Left Drag | Move window |
+| `Super` or `Alt` + Right Drag | Resize window |
 
 ---
 
 ## Customization
 
-Caustic provides configuration options for both the desktop shell and compositor, allowing you to adjust the appearance and dimensions of the environment.
+Caustic can be configured manually or through its graphical settings application, `caustic-settings`.
 
-The main configuration file is located at:
+The configuration file is located at:
 
 ```text
 ~/.config/caustic/caustic.toml
 ```
 
-### `[appearance]` — Theme & Geometry
+The settings application provides three main sections:
+
+- **Appearance** — theme, accent color, and geometry.
+- **Wallpaper** — custom image backgrounds.
+- **Shell** — panel and dock configuration.
+
+Before saving changes, `caustic-settings` automatically creates a `.bak` backup of the configuration file.
+
+### Configuration Reference
 
 | Setting | Description |
 |:--|:--|
-| `theme_mode` | Dark or light theme |
+| `theme_mode` | Dark or light appearance |
 | `accent_color` | Interface accent color |
-| `corner_radius` | Interface corner radius |
-
-### `[shell]` — Desktop Layout
-
-| Setting | Description |
-|:--|:--|
+| `corner_radius` | Window and UI corner radius |
+| `screen_corner_radius` | Screen corner rounding; default `14`, `0` disables |
+| `wallpaper` | Path to a PNG, JPEG, or WebP wallpaper |
 | `bar_height` | Top panel height |
 | `dock_height` | Bottom dock height |
-
-### Compositor — Window Appearance
-
-| Setting | Description |
-|:--|:--|
 | `border_width` | Window border thickness |
 | `active_border` | Focused window border color |
 | `inactive_border` | Unfocused window border color |
-| `caustic_intensity` | Intensity of the Caustic visual effect |
+| `caustic_intensity` | Animated caustic shader intensity |
 
-> [!TIP]
-> **Live customization:** Theme and accent color changes are applied dynamically. Changes to panel and dock dimensions take effect after restarting `caustic-shell`.
+> **Live reload:** Theme, accent color, corner radius, wallpaper, and compositor appearance changes are applied dynamically when the configuration changes. Panel and dock dimensions require restarting `caustic-shell`.
 
 ---
 
-## Under the Hood
+## Architecture
 
-Caustic is organized into three primary workspace components. Each has a dedicated responsibility, allowing the compositor, desktop interface, and system controls to evolve independently.
+Caustic is organized as a modular Rust workspace. Its components communicate through Unix Domain Sockets.
 
 | Component | Responsibility |
 |:--|:--|
-| `caustic-comp` | Wayland compositor, display management, and rendering |
-| `caustic-shell` | Desktop interface, panel, dock, and system indicators |
-| `causticctl` | Command-line control and desktop utilities |
-
-The components communicate over Unix Domain Sockets.
+| `caustic-comp` | Wayland compositor, display backends, window management, workspaces, and rendering |
+| `caustic-shell` | Top panel, workspace indicators, dock, Control Center, and system indicators |
+| `caustic-settings` | Graphical settings application for appearance, wallpaper, and shell |
+| `causticctl` | Command-line control utility and screen capture controls |
 
 <details>
 <summary><strong>Technology Stack</strong></summary>
+
 <br>
 
-| Technology | Purpose |
+| Technology | Role |
 |:--|:--|
 | [Rust](https://www.rust-lang.org/) | Core development language |
-| [Wayland](https://wayland.freedesktop.org/) | Display protocol |
-| [DRM/KMS](https://docs.kernel.org/gpu/drm-kms.html) | Hardware display management |
+| [Wayland](https://wayland.freedesktop.org/) | Native display protocol |
+| [Smithay](https://github.com/Smithay/smithay) | Wayland compositor infrastructure |
+| [DRM/KMS](https://docs.kernel.org/gpu/drm-kms.html) | Hardware display output |
 | [winit](https://github.com/rust-windowing/winit) | Nested compositor backend |
-| [GLSL](https://www.khronos.org/opengl/) | Custom graphical effects |
+| [OpenGL / GLSL](https://www.khronos.org/opengl/) | GPU rendering and visual effects |
 | [PipeWire](https://pipewire.org/) | Screen capture streaming |
-| [PAM](https://github.com/linux-pam/linux-pam) | Authentication |
-| [TOML](https://toml.io/) | Configuration |
+| [PAM](https://github.com/linux-pam/linux-pam) | Session authentication |
+| [TOML](https://toml.io/) | Configuration format |
 | Unix Domain Sockets | Inter-component communication |
 
 </details>
@@ -225,9 +213,9 @@ The components communicate over Unix Domain Sockets.
 
 ## Installation
 
-Caustic-DE currently targets **Arch Linux**.
+Caustic currently targets **Arch Linux**.
 
-### 1. Install Dependencies
+### 1. Dependencies
 
 Install the required packages:
 
@@ -245,36 +233,41 @@ sudo systemctl enable --now seatd
 sudo usermod -aG seat "$USER"
 ```
 
-> [!NOTE]
-> Log out and log back in for the group membership change to take effect.
+Log out and log back in for the group membership change to take effect.
 
-### 2. Clone and Build
-
-Clone the repository and build the complete workspace:
+### 2. Clone & Build
 
 ```bash
 git clone https://github.com/MaksLLL-prog/Caustic-DE.git
 cd Caustic-DE
+
 cargo build --workspace
 ```
 
-The workspace builds all three components:
+This builds all four workspace components:
 
 - `caustic-comp`
 - `caustic-shell`
+- `caustic-settings`
 - `causticctl`
 
-### 3. Run or Install
+### 3. Run
 
-**Run in development mode**
+The nested `winit` backend allows you to test Caustic inside your current graphical session.
 
-The nested `winit` backend starts the compositor in a separate window inside your current graphical session. This is useful for development and testing without replacing your active desktop.
+**Fullscreen mode (default):**
 
 ```bash
 cargo run -p caustic-comp -- --backend winit
 ```
 
-**Build and install the Arch package**
+**Windowed mode:**
+
+```bash
+CAUSTIC_WINDOWED=1 cargo run -p caustic-comp -- --backend winit
+```
+
+### 4. Install the Arch Package
 
 ```bash
 cd packaging
@@ -285,56 +278,48 @@ makepkg -si
 
 ## Development
 
-> [!WARNING]
-> **Early Alpha — Active Development (`v0.2.7`)**
->
-> Caustic-DE is an experimental project and is not production-ready. Some functionality is still incomplete, and bugs or unexpected behavior are to be expected. The current focus is improving the reliability of the existing desktop experience before expanding its feature set.
+<blockquote>
+<strong>Early Alpha · v0.2.7</strong>
 
-### Roadmap
+Caustic DE is an experimental project under active development. It is not yet ready for daily-driver use. Some functionality remains incomplete, and bugs or unexpected behavior are to be expected.
 
-Current development priorities include:
+The project is currently focused on improving the reliability and consistency of its existing desktop experience.
+</blockquote>
 
-- [ ] Window closing, dragging, and focus management.
-- [ ] Complete mouse and pointer interactions.
-- [ ] Interactive workspace switching.
-- [ ] Improved multi-monitor behavior.
-- [ ] Rendering stability and performance.
-- [ ] Interface consistency and visual refinement.
-- [ ] Graphical Settings application.
-- [ ] Wallpaper customization.
+Follow the project's development through the official website:
 
-### Active Issues
+<p align="center">
+  <a href="https://caustic-website-omega.vercel.app/">
+    <img src="https://img.shields.io/badge/Explore-Caustic%20Website-9B78F5?style=for-the-badge" alt="Caustic Website">
+  </a>
+</p>
 
-Development tasks and planned improvements are tracked through GitHub Issues.
+- **[Devlog](https://caustic-website-omega.vercel.app/en/devlog)** — development updates and technical notes.
+- **[Roadmap](https://caustic-website-omega.vercel.app/en/roadmap)** — completed milestones and upcoming work.
+- **[Documentation](https://caustic-website-omega.vercel.app/en/documentation)** — setup, shortcuts, configuration, and troubleshooting.
 
-| Issue | Description |
-|:--|:--|
-| [#1 — Window & Input Management](https://github.com/MaksLLL-prog/Caustic-DE/issues/1) | Window interactions, pointer handling, and workspace switching |
-| [#2 — UI/UX Overhaul](https://github.com/MaksLLL-prog/Caustic-DE/issues/2) | Interface refinement, workspace indicator, wallpaper picker, and Settings |
-
-See [all open issues](https://github.com/MaksLLL-prog/Caustic-DE/issues) for the latest development tasks.
+For bug reports and feature requests, use [GitHub Issues](https://github.com/MaksLLL-prog/Caustic-DE/issues).
 
 ---
 
 ## Contributing
 
-Caustic-DE is an open-source project, and contributions from the community are welcome.
+Contributions, testing reports, and feedback are welcome.
 
-You can help the project move forward by:
+You can help by:
 
-- Reporting bugs through [GitHub Issues](https://github.com/MaksLLL-prog/Caustic-DE/issues/new).
-- Testing Caustic on different hardware and monitor configurations.
+- Reporting bugs, especially window management and input issues.
+- Testing Caustic across different GPUs, monitors, and refresh rates.
 - Suggesting improvements to the desktop experience.
 - Contributing code and documentation.
-- Reviewing existing [development tasks](https://github.com/MaksLLL-prog/Caustic-DE/issues).
 
-Whether you are testing the compositor, improving the interface, or helping with documentation, your feedback is valuable.
+When reporting a bug, include relevant logs, steps to reproduce the issue, and screenshots when possible.
 
 ---
 
 ## License
 
-Caustic-DE is distributed under the **GNU General Public License v3.0**.
+Caustic DE is licensed under the **GNU General Public License v3.0**.
 
 See [LICENSE](LICENSE) for details.
 
@@ -342,36 +327,30 @@ See [LICENSE](LICENSE) for details.
 
 <div align="center">
 
-**Caustic-DE**  
-*Fast. Convenient. Beautiful.*  
+**Caustic DE**
+
+*Fast. Convenient. Beautiful.*
+
 <sub>A different approach to the Linux desktop.</sub>
 
-<p>
-  <a href="https://github.com/MaksLLL-prog/Caustic-DE">Repository</a> &nbsp;·&nbsp;
-  <a href="https://github.com/MaksLLL-prog/Caustic-DE/issues">Issues</a> &nbsp;·&nbsp;
-  <a href="https://github.com/MaksLLL-prog/Caustic-DE/issues/new">Report a bug</a>
-</p>
-
 <br>
+
+<a href="https://caustic-website-omega.vercel.app/">Website</a> ·
+<a href="https://github.com/MaksLLL-prog/Caustic-DE">GitHub</a> ·
+<a href="https://github.com/MaksLLL-prog/Caustic-DE/issues">Issues</a>
+
+<br><br>
 
 <sub><strong>Built with</strong></sub>
 
 <p>
-  <a href="https://www.rust-lang.org/" title="Rust">
-    <img src="https://cdn.simpleicons.org/rust/DEA584" width="38" height="38" alt="Rust">
-  </a>
-  &nbsp;&nbsp;&nbsp;&nbsp;
-  <a href="https://wayland.freedesktop.org/" title="Wayland">
-    <img src="https://cdn.simpleicons.org/wayland/FFBC00" width="38" height="38" alt="Wayland">
-  </a>
-  &nbsp;&nbsp;&nbsp;&nbsp;
-  <a href="https://archlinux.org/" title="Arch Linux">
-    <img src="https://cdn.simpleicons.org/archlinux/1793D1" width="38" height="38" alt="Arch Linux">
-  </a>
-  &nbsp;&nbsp;&nbsp;&nbsp;
-  <a href="https://www.opengl.org/" title="OpenGL">
-    <img src="https://cdn.simpleicons.org/opengl/5586A4" width="38" height="38" alt="OpenGL">
-  </a>
+  <a href="https://www.rust-lang.org/"><img src="https://cdn.simpleicons.org/rust/DEA584" width="32" height="32" alt="Rust"></a>
+  &nbsp;&nbsp;&nbsp;
+  <a href="https://wayland.freedesktop.org/"><img src="https://cdn.simpleicons.org/wayland/FFBC00" width="32" height="32" alt="Wayland"></a>
+  &nbsp;&nbsp;&nbsp;
+  <a href="https://archlinux.org/"><img src="https://cdn.simpleicons.org/archlinux/1793D1" width="32" height="32" alt="Arch Linux"></a>
+  &nbsp;&nbsp;&nbsp;
+  <a href="https://www.opengl.org/"><img src="https://cdn.simpleicons.org/opengl/5586A4" width="32" height="32" alt="OpenGL"></a>
 </p>
 
 </div>

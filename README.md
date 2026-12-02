@@ -1,4 +1,4 @@
- <div align="center">
+<div align="center">
 
 <img width="640" alt="Caustic-DE Logo" src="https://github.com/user-attachments/assets/3fc0dfdf-a050-4b41-8517-0a647a28f26f" />
 
@@ -28,7 +28,7 @@ A native Wayland desktop environment for Arch Linux, built in Rust.
 
 <br>
 
-<img src="https://github.com/user-attachments/assets/9aacd21a-7c05-438d-a470-7f2c14d62e07" width="100%" alt="Caustic DE Desktop">
+<img width="1920" height="1080" alt="Screenshot From 2026-12-02 18-50-39" src="https://github.com/user-attachments/assets/9d61dcb3-b728-49fd-8c2f-6c3915ac4c16" />
 
 </div>
 
@@ -64,6 +64,11 @@ Caustic brings its desktop elements together through a shared visual system, `ca
 - **Workspaces** — switch between workspaces using clickable or scrollable indicators.
 - **Window decorations** — custom titlebars, rounded corners, focus highlights, and window controls.
 
+<br>
+
+# <img width="1920" height="1080" alt="Screenshot From 2026-12-02 18-50-53" src="https://github.com/user-attachments/assets/4c7b986d-718a-4c77-9400-3e8239ba3cc1" />
+
+
 ### Appearance
 
 The interface is designed around restrained geometry, depth, and consistent styling.
@@ -74,6 +79,10 @@ The interface is designed around restrained geometry, depth, and consistent styl
 - Custom image wallpapers: PNG, JPEG, and WebP.
 - Animated GLSL caustic shaders.
 - Translucent surfaces, background blur, and specular highlights.
+- 
+<br>
+
+# <img width="1920" height="1080" alt="Screenshot From 2026-12-02 18-52-21" src="https://github.com/user-attachments/assets/3acdb7b3-6036-4f5d-8360-d47c1a6eff21" />
 
 ### Application Discovery
 
@@ -339,7 +348,6 @@ See [LICENSE](LICENSE) for details.
 <a href="https://github.com/MaksLLL-prog/Caustic-DE">GitHub</a> ·
 <a href="https://github.com/MaksLLL-prog/Caustic-DE/issues">Issues</a>
 
-<br><br>
 
 <sub><strong>Built with</strong></sub>
 

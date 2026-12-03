@@ -7,8 +7,8 @@ use caustic_common::protocol::VrrMode;
 use smithay::{
     backend::{
         input::{
-            AbsolutePositionEvent, Axis, ButtonState, Event as _, InputEvent, KeyState, KeyboardKeyEvent,
-            PointerAxisEvent, PointerButtonEvent,
+            AbsolutePositionEvent, Axis, ButtonState, Event as _, InputEvent, KeyState,
+            KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
         },
         renderer::{glow::GlowRenderer, utils::draw_render_elements, Frame, ImportDma, Renderer},
         winit::{self, WinitEvent},
@@ -25,6 +25,8 @@ use smithay::{
 };
 use std::time::Duration;
 use tracing::{info, warn};
+
+const TITLE_TEXT_SIDE: f32 = 14.0;
 
 pub fn init_winit_backend(
     event_loop: &mut EventLoop<'static, CausticState>,
@@ -82,12 +84,13 @@ pub fn init_winit_backend(
 
     // Во весь экран без растяжения: размер окна меняется, а вывод получает его родной размер.
     if std::env::var_os("CAUSTIC_WINDOWED").is_none() {
-        backend
-            .window()
-            .set_fullscreen(Some(smithay::reexports::winit::window::Fullscreen::Borderless(None)));
+        backend.window().set_fullscreen(Some(
+            smithay::reexports::winit::window::Fullscreen::Borderless(None),
+        ));
     }
     backend.window().request_redraw();
     let mut shaders: Option<CausticShaderPipeline> = None;
+    let mut titles = crate::render::text::TitleText::load();
 
     event_loop
         .handle()
@@ -112,14 +115,38 @@ pub fn init_winit_backend(
                     let key_state = event.state();
                     let mut action = None;
                     if let Some(keyboard) = comp_state.seat.get_keyboard() {
+                        // «Залипший» Super (отпускание ушло хосту): клиенты видят модификатор 8 и
+                        // получают мусор вроде `;9;13~` вместо Enter/Tab. Снимаем его принудительно.
+                        if key_state == KeyState::Pressed
+                            && keyboard.modifier_state().logo
+                            && !comp_state.super_down
+                        {
+                            for code in [133u32, 134u32] {
+                                keyboard.input::<(), _>(
+                                    comp_state,
+                                    smithay::input::keyboard::Keycode::new(code),
+                                    KeyState::Released,
+                                    SERIAL_COUNTER.next_serial(),
+                                    time,
+                                    |_, _, _| FilterResult::Forward,
+                                );
+                            }
+                        }
                         action = keyboard.input::<KeyAction, _>(
                             comp_state,
                             event.key_code(),
                             key_state,
                             serial,
                             time,
-                            |_, mods, handle| {
-                                if key_state != KeyState::Pressed || !mods.logo {
+                            |st, mods, handle| {
+                                use xkbcommon::xkb::keysyms as k;
+                                let sym = handle.modified_sym().raw();
+                                if sym == k::KEY_Super_L || sym == k::KEY_Super_R {
+                                    st.super_down = key_state == KeyState::Pressed;
+                                }
+                                // Горячие клавиши — только при реально зажатом Super: иначе «залипший»
+                                // модификатор превращал набор текста (Enter) в запуск терминала.
+                                if key_state != KeyState::Pressed || !mods.logo || !st.super_down {
                                     return FilterResult::Forward;
                                 }
                                 match key_action(handle.modified_sym().raw()) {
@@ -172,10 +199,8 @@ pub fn init_winit_backend(
                         }
                         let pos = comp_state.pointer_location;
                         if let Some((surf, _)) = surface_under(comp_state, &output, pos) {
-                            let target = comp_state
-                                .space
-                                .element_under(pos)
-                                .map(|(w, _)| w.clone());
+                            let target =
+                                comp_state.space.element_under(pos).map(|(w, _)| w.clone());
                             if let Some(win) = target {
                                 comp_state.focus_window(&win);
                             } else if let Some(keyboard) = comp_state.seat.get_keyboard() {
@@ -200,8 +225,15 @@ pub fn init_winit_backend(
                 }
                 InputEvent::PointerAxis { event } => {
                     let source = event.source();
-                    let h = event.amount(Axis::Horizontal).unwrap_or(0.0);
-                    let v = event.amount(Axis::Vertical).unwrap_or(0.0);
+                    // Колесо мыши даёт дискретные шаги (v120), а не `amount`: без этого прокрутка терялась.
+                    let axis_amount = |axis: Axis| {
+                        event
+                            .amount(axis)
+                            .or_else(|| event.amount_v120(axis).map(|s| s * 15.0 / 120.0))
+                            .unwrap_or(0.0)
+                    };
+                    let h = axis_amount(Axis::Horizontal);
+                    let v = axis_amount(Axis::Vertical);
                     let mut frame = AxisFrame::new(event.time_msec()).source(source);
                     if h != 0.0 {
                         frame = frame.value(Axis::Horizontal, h);
@@ -338,6 +370,34 @@ pub fn init_winit_backend(
                 if let Some(ref pipeline) = shaders {
                     let light = light_mix > 0.5;
                     let _ = backend.renderer().with_context(|gl| unsafe {
+                        let mut draw_title_text = |d: &crate::window_mgmt::DecoInfo| {
+                            if !d.bar_visible || d.title.is_empty() {
+                                return;
+                            }
+                            let b = px(&d.bar);
+                            let reserve = (TITLE_TEXT_SIDE + 36.0) * scale_f;
+                            let max_w = (b[2] - reserve * 2.0).max(40.0);
+                            if let Some((tex, tw, th)) =
+                                titles.get(gl, &d.title, 13.0 * scale_f, max_w)
+                            {
+                                let rect = [
+                                    (b[0] + (b[2] - tw) * 0.5).round(),
+                                    (b[1] + (b[3] - th) * 0.5).round(),
+                                    tw,
+                                    th,
+                                ];
+                                let base = if light { 0.10 } else { 0.92 };
+                                let a = if d.focused { 0.95 } else { 0.55 };
+                                pipeline.draw_text(
+                                    gl,
+                                    screen_w,
+                                    screen_h,
+                                    tex,
+                                    rect,
+                                    [base, base, base, a],
+                                );
+                            }
+                        };
                         for d in &deco {
                             let c = px(&d.card);
                             let b = px(&d.bar);
@@ -347,9 +407,18 @@ pub fn init_winit_backend(
                                 // Перекрытое окно: заголовок с прямыми углами, без заплаток.
                                 if d.bar_visible {
                                     pipeline.draw_title_bar(
-                                        gl, screen_w, screen_h, b, 0.0, d.focused, d.close_hover,
-                                        light, scale_f, accent,
+                                        gl,
+                                        screen_w,
+                                        screen_h,
+                                        b,
+                                        0.0,
+                                        d.focused,
+                                        d.close_hover,
+                                        light,
+                                        scale_f,
+                                        accent,
                                     );
+                                    draw_title_text(d);
                                 }
                                 continue;
                             }
@@ -383,9 +452,18 @@ pub fn init_winit_backend(
                             }
                             if d.bar_visible {
                                 pipeline.draw_title_bar(
-                                    gl, screen_w, screen_h, b, rmax, d.focused, d.close_hover,
-                                    light, scale_f, accent,
+                                    gl,
+                                    screen_w,
+                                    screen_h,
+                                    b,
+                                    rmax,
+                                    d.focused,
+                                    d.close_hover,
+                                    light,
+                                    scale_f,
+                                    accent,
                                 );
+                                draw_title_text(d);
                             }
                             pipeline.draw_window_border(
                                 gl,
@@ -403,6 +481,25 @@ pub fn init_winit_backend(
                     });
                 }
 
+                if let Some(ref pipeline) = shaders {
+                    let _ = backend.renderer().with_context(|gl| unsafe {
+                        for d in deco.iter().filter(|d| d.fade > 0.01) {
+                            let c = px(&d.card);
+                            pipeline.draw_fade_cover(
+                                gl,
+                                size.w,
+                                size.h,
+                                time_sec,
+                                accent,
+                                light_mix,
+                                intensity,
+                                c,
+                                radius.min(c[2].min(c[3]) * 0.5),
+                                d.fade,
+                            );
+                        }
+                    });
+                }
                 if let Some(ref pipeline) = shaders {
                     let screen_r = comp_state.config.appearance.screen_corner_radius * scale_f;
                     let _ = backend.renderer().with_context(|gl| unsafe {
@@ -433,7 +530,11 @@ pub fn init_winit_backend(
                 info!("Winit окно закрыто пользователем");
                 comp_state.loop_signal.stop();
             }
-            WinitEvent::Focus(_) => {}
+            WinitEvent::Focus(focused) => {
+                if !focused {
+                    comp_state.super_down = false;
+                }
+            }
         })
         .map_err(|e| anyhow::anyhow!("winit insert_source: {}", e.error))?;
 

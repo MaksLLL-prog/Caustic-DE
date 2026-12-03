@@ -27,7 +27,8 @@ float corner_cap_coverage(vec2 px, vec4 rect, vec4 radii) {
     vec2 q = abs(p) - half_size + vec2(r);
     if (q.x < -1.0 || q.y < -1.0 || abs(p.x) > half_size.x + 1.0 || abs(p.y) > half_size.y + 1.0) return 0.0;
     float d = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
-    return smoothstep(-0.5, 0.5, d);
+    // заплатка чуть заходит под рамку, чтобы не оставалось светлой каймы клиента
+    return smoothstep(-1.25, -0.25, d);
 }
 
 void main() {

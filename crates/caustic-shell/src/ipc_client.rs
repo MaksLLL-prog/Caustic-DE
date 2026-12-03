@@ -44,3 +44,13 @@ pub fn spawn_app(cmd: &str) -> Result<()> {
     )?;
     Ok(())
 }
+
+pub fn focus_app(app_id: &str) -> Result<()> {
+    let mut stream = UnixStream::connect(default_socket_path())?;
+    IpcFrame::write_message(
+        &mut stream,
+        &IpcRequest::FocusApp(app_id.to_string()),
+        IpcCodec::Bincode,
+    )?;
+    Ok(())
+}

@@ -126,9 +126,23 @@ pub fn view<'a>(
         .width(Length::Fill);
 
     // Заголовок активного окна; фиксированная высота + clip обрезают длинные названия.
-    if let Some(title) = focused_title {
+    let app_name = snapshot
+        .and_then(|s| s.windows.iter().find(|w| w.focused))
+        .map(|w| pretty_app_name(&w.app_id))
+        .filter(|n| !n.is_empty());
+    if focused_title.is_some() || app_name.is_some() {
+        let mut label = row![].spacing(8).align_y(Alignment::Center);
+        if let Some(name) = app_name {
+            label = label.push(text(name).size(12).color(t.text).font(iced::Font {
+                weight: iced::font::Weight::Semibold,
+                ..crate::ui::FONT
+            }));
+        }
+        if let Some(title) = focused_title {
+            label = label.push(text(title).size(12).color(t.text_muted));
+        }
         left_group = left_group.push(divider()).push(
-            container(text(title).size(12).color(t.text_muted))
+            container(label)
                 .width(Length::Fill)
                 .height(Length::Fixed(16.0))
                 .clip(true),
@@ -193,18 +207,21 @@ pub fn view<'a>(
     }
 
     let pill_r = t.r_small() + 1.0;
-    let system_pill = mouse_area(container(items)
-        .padding([3, 12])
-        .style(move |_| container::Style {
-            background: Some(t.tint(0.05).into()),
-            border: Border {
-                radius: pill_r.into(),
-                width: 1.0,
-                color: t.tint(0.08),
-            },
-            ..Default::default()
-        }))
-    .on_press(Message::ToggleControlCenter);
+    let system_pill =
+        mouse_area(
+            container(items)
+                .padding([3, 12])
+                .style(move |_| container::Style {
+                    background: Some(t.tint(0.05).into()),
+                    border: Border {
+                        radius: pill_r.into(),
+                        width: 1.0,
+                        color: t.tint(0.08),
+                    },
+                    ..Default::default()
+                }),
+        )
+        .on_press(Message::ToggleControlCenter);
 
     let lock_r = t.r_small();
     let lock_btn = button(
@@ -286,4 +303,14 @@ pub fn view<'a>(
             ..Default::default()
         })
         .into()
+}
+
+/// `org.xfce.mousepad` → `Mousepad`, `foot` → `Foot`.
+fn pretty_app_name(app_id: &str) -> String {
+    let last = app_id.rsplit('.').next().unwrap_or(app_id);
+    let mut chars = last.chars();
+    match chars.next() {
+        Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
 }

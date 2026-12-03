@@ -5,7 +5,8 @@ use smithay::{
     delegate_layer_shell, delegate_output, delegate_seat, delegate_session_lock, delegate_shm,
     delegate_viewporter, delegate_xdg_decoration, delegate_xdg_shell,
     desktop::{
-        layer_map_for_output, LayerSurface as DesktopLayerSurface, Window, WindowSurfaceType,
+        layer_map_for_output, LayerSurface as DesktopLayerSurface, PopupKind, Window,
+        WindowSurfaceType,
     },
     input::{Seat, SeatHandler, SeatState},
     output::Output,
@@ -52,6 +53,13 @@ impl CompositorHandler for CausticState {
 
     fn commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
+        // Всплывающие окна (меню, выпадающие списки): первое configure и учёт коммитов.
+        self.popups.commit(surface);
+        if let Some(PopupKind::Xdg(popup)) = self.popups.find_popup(surface) {
+            if !popup.is_initial_configure_sent() {
+                let _ = popup.send_configure();
+            }
+        }
 
         let mut matched_window = None;
         let all_windows: Vec<Window> = self
@@ -135,6 +143,8 @@ impl XdgShellHandler for CausticState {
         let y = area.loc.y + crate::window_mgmt::TITLE_H + 24 + (idx * 30) % 140;
         let window = Window::new_wayland_window(surface);
         self.space.map_element(window.clone(), (x, y), true);
+        self.appear
+            .push((window.clone(), std::time::Instant::now()));
         self.focus_window(&window);
     }
 
@@ -144,9 +154,13 @@ impl XdgShellHandler for CausticState {
 
     fn new_popup(
         &mut self,
-        _surface: smithay::wayland::shell::xdg::PopupSurface,
-        _positioner: smithay::wayland::shell::xdg::PositionerState,
+        surface: smithay::wayland::shell::xdg::PopupSurface,
+        positioner: smithay::wayland::shell::xdg::PositionerState,
     ) {
+        surface.with_pending_state(|state| {
+            state.geometry = positioner.get_geometry();
+        });
+        let _ = self.popups.track_popup(PopupKind::Xdg(surface));
     }
 
     fn grab(
@@ -157,12 +171,69 @@ impl XdgShellHandler for CausticState {
     ) {
     }
 
+    fn maximize_request(&mut self, surface: ToplevelSurface) {
+        self.set_maximized(&surface, true);
+    }
+
+    fn unmaximize_request(&mut self, surface: ToplevelSurface) {
+        self.set_maximized(&surface, false);
+    }
+
+    fn fullscreen_request(
+        &mut self,
+        surface: ToplevelSurface,
+        _output: Option<smithay::reexports::wayland_server::protocol::wl_output::WlOutput>,
+    ) {
+        // Полный экран трактуем как разворачивание на рабочую область.
+        self.set_maximized(&surface, true);
+    }
+
+    fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
+        self.set_maximized(&surface, false);
+    }
+
+    fn move_request(
+        &mut self,
+        surface: ToplevelSurface,
+        _seat: smithay::reexports::wayland_server::protocol::wl_seat::WlSeat,
+        _serial: smithay::utils::Serial,
+    ) {
+        self.client_move_request(&surface);
+    }
+
+    fn resize_request(
+        &mut self,
+        surface: ToplevelSurface,
+        _seat: smithay::reexports::wayland_server::protocol::wl_seat::WlSeat,
+        _serial: smithay::utils::Serial,
+        edges: xdg_toplevel::ResizeEdge,
+    ) {
+        use xdg_toplevel::ResizeEdge as E;
+        let bits = match edges {
+            E::Left => 1,
+            E::Right => 2,
+            E::Top => 4,
+            E::Bottom => 8,
+            E::TopLeft => 1 | 4,
+            E::TopRight => 2 | 4,
+            E::BottomLeft => 1 | 8,
+            E::BottomRight => 2 | 8,
+            _ => 2 | 8,
+        };
+        self.client_resize_request(&surface, bits);
+    }
+
     fn reposition_request(
         &mut self,
-        _surface: smithay::wayland::shell::xdg::PopupSurface,
-        _positioner: smithay::wayland::shell::xdg::PositionerState,
-        _token: u32,
+        surface: smithay::wayland::shell::xdg::PopupSurface,
+        positioner: smithay::wayland::shell::xdg::PositionerState,
+        token: u32,
     ) {
+        surface.with_pending_state(|state| {
+            state.geometry = positioner.get_geometry();
+            state.positioner = positioner;
+        });
+        surface.send_repositioned(token);
     }
 }
 
@@ -260,6 +331,38 @@ impl ClientDndGrabHandler for CausticState {}
 impl ServerDndGrabHandler for CausticState {
     fn send(&mut self, _mime_type: String, _fd: std::os::unix::io::OwnedFd, _seat: Seat<Self>) {}
 }
+
+impl smithay::wayland::selection::primary_selection::PrimarySelectionHandler for CausticState {
+    fn primary_selection_state(
+        &self,
+    ) -> &smithay::wayland::selection::primary_selection::PrimarySelectionState {
+        &self.primary_selection_state
+    }
+}
+smithay::delegate_primary_selection!(CausticState);
+
+impl smithay::wayland::xdg_activation::XdgActivationHandler for CausticState {
+    fn activation_state(&mut self) -> &mut smithay::wayland::xdg_activation::XdgActivationState {
+        &mut self.xdg_activation_state
+    }
+
+    fn request_activation(
+        &mut self,
+        _token: smithay::wayland::xdg_activation::XdgActivationToken,
+        _token_data: smithay::wayland::xdg_activation::XdgActivationTokenData,
+        surface: WlSurface,
+    ) {
+        let win = self
+            .space
+            .elements()
+            .find(|w| w.wl_surface().as_deref() == Some(&surface))
+            .cloned();
+        if let Some(win) = win {
+            self.focus_window(&win);
+        }
+    }
+}
+smithay::delegate_xdg_activation!(CausticState);
 
 impl SelectionHandler for CausticState {
     type SelectionUserData = ();

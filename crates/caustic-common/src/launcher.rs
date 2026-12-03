@@ -87,7 +87,10 @@ pub fn resolve(spec: &str) -> Result<String, String> {
                 .and_then(|e| e.parent().map(|d| d.join("caustic-settings")))
                 .filter(|p| p.is_file())
             {
-                return Ok(format!("'{}'", exe.to_string_lossy().replace('\'', "'\\''")));
+                return Ok(format!(
+                    "'{}'",
+                    exe.to_string_lossy().replace('\'', "'\\''")
+                ));
             }
             if first(&["caustic-settings"]).is_some() {
                 return Ok("caustic-settings".to_string());

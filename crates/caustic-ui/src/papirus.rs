@@ -20,7 +20,11 @@ fn find(name: &str) -> Option<PathBuf> {
     for root in roots() {
         for theme in ["Papirus-Dark", "Papirus", "Papirus-Light"] {
             for size in ["64x64", "48x48", "32x32", "symbolic"] {
-                let p = root.join(theme).join(size).join("apps").join(format!("{name}.svg"));
+                let p = root
+                    .join(theme)
+                    .join(size)
+                    .join("apps")
+                    .join(format!("{name}.svg"));
                 if p.is_file() {
                     return Some(p);
                 }
@@ -37,6 +41,11 @@ pub fn handle(names: &[&str]) -> Option<svg::Handle> {
     let cache = guard.get_or_insert_with(HashMap::new);
     cache
         .entry(key)
-        .or_insert_with(|| names.iter().find_map(|n| find(n)).map(svg::Handle::from_path))
+        .or_insert_with(|| {
+            names
+                .iter()
+                .find_map(|n| find(n))
+                .map(svg::Handle::from_path)
+        })
         .clone()
 }

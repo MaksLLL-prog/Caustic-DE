@@ -25,6 +25,9 @@ pub enum Drag {
     },
     Resize {
         window: Window,
+        /// биты: 1 — левый, 2 — правый, 4 — верхний, 8 — нижний край
+        edges: u8,
+        start_loc: Point<i32, Logical>,
         start_size: Size<i32, Logical>,
         start_ptr: Point<f64, Logical>,
     },
@@ -47,6 +50,9 @@ pub enum KeyAction {
 }
 
 /// Геометрия оформления одного окна (логические координаты).
+/// Длительность плавного проявления окна.
+pub const APPEAR_SECS: f32 = 0.24;
+
 pub struct DecoInfo {
     /// заголовок + тело окна
     pub card: Rectangle<i32, Logical>,
@@ -58,6 +64,9 @@ pub struct DecoInfo {
     /// углы tl, tr, br, bl, под которыми нет чужих окон
     pub corner_free: [bool; 4],
     pub close_hover: bool,
+    /// 1 → окно только появилось (закрыто фоном), 0 → проявилось полностью
+    pub fade: f32,
+    pub title: String,
 }
 
 fn overlaps(a: &Rectangle<i32, Logical>, b: &Rectangle<i32, Logical>) -> bool {
@@ -128,12 +137,11 @@ impl CausticState {
         let mut out = Vec::new();
 
         for (i, w) in wins.iter().enumerate() {
-            let Some((card, bar)) = cards[i] else { continue };
-            let above: Vec<&Rectangle<i32, Logical>> = cards[i + 1..]
-                .iter()
-                .flatten()
-                .map(|(c, _)| c)
-                .collect();
+            let Some((card, bar)) = cards[i] else {
+                continue;
+            };
+            let above: Vec<&Rectangle<i32, Logical>> =
+                cards[i + 1..].iter().flatten().map(|(c, _)| c).collect();
             let mut padded = card;
             padded.loc.x -= 6;
             padded.loc.y -= 6;
@@ -170,7 +178,19 @@ impl CausticState {
             let close_hover = bar_visible
                 && (pointer.x - cx).powi(2) + (pointer.y - cy).powi(2) <= (CLOSE_R + 3.0).powi(2);
 
+            let fade = self
+                .appear
+                .iter()
+                .find(|(aw, _)| aw == w)
+                .map(|(_, t)| {
+                    let k = (t.elapsed().as_secs_f32() / APPEAR_SECS).clamp(0.0, 1.0);
+                    (1.0 - k).powi(3)
+                })
+                .unwrap_or(0.0);
+            let title = Self::window_identity(w).1;
             out.push(DecoInfo {
+                fade,
+                title,
                 card,
                 bar,
                 focused: self.is_focused(w),
@@ -243,18 +263,49 @@ impl CausticState {
         }
     }
 
-    pub fn close_window(&self, win: &Window) {
+    /// Вежливый запрос закрытия; повторный клик по ✕ — завершение зависшего клиента.
+    pub fn close_window(&mut self, win: &Window) {
+        if self.closing.iter().any(|(w, _)| w == win) {
+            self.kill_window_client(win);
+            return;
+        }
         if let Some(t) = win.toplevel() {
             t.send_close();
+            self.closing.push((win.clone(), std::time::Instant::now()));
         }
     }
 
-    pub fn close_focused(&mut self) {
-        let focused = self
+    fn kill_window_client(&mut self, win: &Window) {
+        use smithay::reexports::wayland_server::{backend::DisconnectReason, Resource};
+        let client = win.toplevel().and_then(|t| t.wl_surface().client());
+        if let Some(client) = client {
+            self.display_handle
+                .backend_handle()
+                .kill_client(client.id(), DisconnectReason::ConnectionClosed);
+        }
+        self.closing.retain(|(w, _)| w != win);
+    }
+
+    /// Вызывается из цикла событий. Приложение не убивается само: закрытие окна — запрос клиенту,
+    /// принудительное завершение — только повторный клик по ✕.
+    pub fn reap_closing(&mut self) {
+        self.update_app_registry();
+        self.clamp_windows();
+        let alive_now: Vec<Window> = self.space.elements().cloned().collect();
+        self.restore.retain(|(w, _, _)| alive_now.contains(w));
+        self.appear
+            .retain(|(_, t)| t.elapsed().as_secs_f32() < APPEAR_SECS);
+        let alive: Vec<Window> = self
             .space
             .elements()
-            .find(|w| self.is_focused(w))
-            .cloned();
+            .cloned()
+            .chain(self.parked.iter().map(|(_, w, _)| w.clone()))
+            .collect();
+        self.closing.retain(|(w, _)| alive.contains(w));
+    }
+
+    pub fn close_focused(&mut self) {
+        let focused = self.space.elements().find(|w| self.is_focused(w)).cloned();
         if let Some(w) = focused {
             self.close_window(&w);
         }
@@ -273,6 +324,10 @@ impl CausticState {
         let pos = self.pointer_location;
 
         if button == BTN_LEFT {
+            if let Some((win, edges)) = self.edge_hit(pos) {
+                self.start_resize(win, edges, pos);
+                return true;
+            }
             if let Some((win, hit)) = self.title_hit(pos) {
                 match hit {
                     TitleHit::Close => self.close_window(&win),
@@ -316,6 +371,8 @@ impl CausticState {
                         .unwrap_or_else(|| (MIN_W, MIN_H).into());
                     Drag::Resize {
                         window: win,
+                        edges: 2 | 8,
+                        start_loc: loc,
                         start_size,
                         start_ptr: pos,
                     }
@@ -345,14 +402,39 @@ impl CausticState {
             }
             Some(Drag::Resize {
                 window,
+                edges,
+                start_loc,
                 start_size,
                 start_ptr,
             }) => {
-                let w = (start_size.w + (pos.x - start_ptr.x) as i32).max(MIN_W);
-                let h = (start_size.h + (pos.y - start_ptr.y) as i32).max(MIN_H);
+                let dx = (pos.x - start_ptr.x) as i32;
+                let dy = (pos.y - start_ptr.y) as i32;
+                let mut w = start_size.w;
+                let mut h = start_size.h;
+                let mut loc = start_loc;
+                if edges & 2 != 0 {
+                    w = (start_size.w + dx).max(MIN_W);
+                }
+                if edges & 1 != 0 {
+                    w = (start_size.w - dx).max(MIN_W);
+                    loc.x = start_loc.x + start_size.w - w;
+                }
+                if edges & 8 != 0 {
+                    h = (start_size.h + dy).max(MIN_H);
+                }
+                if edges & 4 != 0 {
+                    h = (start_size.h - dy).max(MIN_H);
+                    loc.y = start_loc.y + start_size.h - h;
+                }
                 if let Some(t) = window.toplevel() {
-                    t.with_pending_state(|st| st.size = Some((w, h).into()));
+                    t.with_pending_state(|st| {
+                        st.size = Some((w, h).into());
+                        st.states.set(xdg_toplevel::State::Resizing);
+                    });
                     t.send_pending_configure();
+                }
+                if loc != start_loc {
+                    self.space.map_element(window, loc, false);
                 }
                 true
             }
@@ -360,8 +442,263 @@ impl CausticState {
         }
     }
 
+    /// Конец перетаскивания. true — событие отпускания не передавать клиенту.
     pub fn end_drag(&mut self) -> bool {
-        self.drag.take().is_some()
+        let had = self.drag.take();
+        if let Some(Drag::Resize { window, .. }) = &had {
+            if let Some(t) = window.toplevel() {
+                t.with_pending_state(|st| {
+                    st.states.unset(xdg_toplevel::State::Resizing);
+                });
+                t.send_pending_configure();
+            }
+        }
+        let forward = std::mem::take(&mut self.drag_release_to_client);
+        had.is_some() && !forward
+    }
+
+    /// Какой край/угол карточки окна под указателем (бит-маска), если указатель в зоне захвата.
+    fn edge_hit(&self, pos: Point<f64, Logical>) -> Option<(Window, u8)> {
+        const OUT: f64 = 8.0;
+        const IN: f64 = 3.0;
+        const CORNER: f64 = 18.0;
+        for w in self.windows_z().iter().rev() {
+            let Some((card, _)) = self.card_of(w) else {
+                continue;
+            };
+            let (x0, y0) = (card.loc.x as f64, card.loc.y as f64);
+            let (x1, y1) = (x0 + card.size.w as f64, y0 + card.size.h as f64);
+            if pos.x < x0 - OUT || pos.x > x1 + OUT || pos.y < y0 - OUT || pos.y > y1 + OUT {
+                continue;
+            }
+            // внутри «ядра» окна — это уже клиент (или заголовок)
+            if pos.x > x0 + IN && pos.x < x1 - IN && pos.y > y0 + IN && pos.y < y1 - IN {
+                return None;
+            }
+            let mut e = 0u8;
+            if pos.x <= x0 + IN + CORNER * 0.5 && pos.x < x0 + CORNER {
+                e |= 1;
+            }
+            if pos.x >= x1 - IN - CORNER * 0.5 && pos.x > x1 - CORNER {
+                e |= 2;
+            }
+            if pos.y <= y0 + IN + CORNER * 0.5 && pos.y < y0 + CORNER {
+                e |= 4;
+            }
+            if pos.y >= y1 - IN - CORNER * 0.5 && pos.y > y1 - CORNER {
+                e |= 8;
+            }
+            // боковые полосы вдоль всего края
+            if e == 0 {
+                if pos.x < x0 + IN {
+                    e |= 1;
+                } else if pos.x > x1 - IN {
+                    e |= 2;
+                }
+                if pos.y < y0 + IN {
+                    e |= 4;
+                } else if pos.y > y1 - IN {
+                    e |= 8;
+                }
+            }
+            if pos.x < x0 {
+                e |= 1;
+            } else if pos.x > x1 {
+                e |= 2;
+            }
+            if pos.y < y0 {
+                e |= 4;
+            } else if pos.y > y1 {
+                e |= 8;
+            }
+            return if e == 0 { None } else { Some((w.clone(), e)) };
+        }
+        None
+    }
+
+    fn start_resize(&mut self, win: Window, edges: u8, pos: Point<f64, Logical>) {
+        let loc = self.space.element_location(&win).unwrap_or_default();
+        let start_size = self
+            .space
+            .element_geometry(&win)
+            .map(|g| g.size)
+            .unwrap_or_else(|| (MIN_W, MIN_H).into());
+        self.focus_window(&win);
+        self.drag = Some(Drag::Resize {
+            window: win,
+            edges,
+            start_loc: loc,
+            start_size,
+            start_ptr: pos,
+        });
+    }
+
+    /// Заносит в реестр процессы всех окон и удаляет записи завершившихся процессов.
+    pub fn update_app_registry(&mut self) {
+        use smithay::reexports::wayland_server::Resource;
+        let wins: Vec<Window> = self
+            .space
+            .elements()
+            .cloned()
+            .chain(self.parked.iter().map(|(_, w, _)| w.clone()))
+            .collect();
+        for w in wins {
+            let app_id = Self::window_identity(&w).0;
+            if app_id.is_empty() {
+                continue;
+            }
+            let pid = w
+                .toplevel()
+                .and_then(|t| t.wl_surface().client())
+                .and_then(|c| c.get_credentials(&self.display_handle).ok())
+                .map(|cr| cr.pid as u32);
+            let Some(pid) = pid else { continue };
+            if !self.apps.iter().any(|a| a.pid == pid && a.app_id == app_id) {
+                let cmd = read_cmdline(pid).unwrap_or_default();
+                self.apps.push(crate::state::AppRecord { app_id, pid, cmd });
+            }
+        }
+        self.apps.retain(|a| process_alive(a.pid));
+    }
+
+    /// Модель «приложение ≠ окно»: вывести окна приложения на передний план. Если у живого
+    /// приложения окон нет — перезапустить его команду: большинство программ с единым
+    /// экземпляром просто откроют новое окно в существующем процессе.
+    pub fn focus_app(&mut self, app_id: &str) {
+        let matches = |w: &Window| Self::window_identity(w).0.eq_ignore_ascii_case(app_id);
+        if let Some(win) = self.windows_z().into_iter().rev().find(|w| matches(w)) {
+            self.focus_window(&win);
+            return;
+        }
+        let ws = self
+            .parked
+            .iter()
+            .find(|(_, w, _)| matches(w))
+            .map(|(ws, _, _)| *ws);
+        if let Some(ws) = ws {
+            self.switch_workspace(ws);
+            if let Some(win) = self.windows_z().into_iter().rev().find(|w| matches(w)) {
+                self.focus_window(&win);
+            }
+            return;
+        }
+        let cmd = self
+            .apps
+            .iter()
+            .find(|a| a.app_id.eq_ignore_ascii_case(app_id) && !a.cmd.is_empty())
+            .map(|a| a.cmd.clone());
+        if let Some(cmd) = cmd {
+            crate::ipc_server::spawn_command(&cmd);
+        }
+    }
+
+    /// Развернуть окно на рабочую область (с учётом панели) или вернуть прежний размер.
+    pub fn set_maximized(
+        &mut self,
+        surface: &smithay::wayland::shell::xdg::ToplevelSurface,
+        on: bool,
+    ) {
+        let win = self
+            .space
+            .elements()
+            .find(|w| w.toplevel() == Some(surface))
+            .cloned();
+        let area = self.work_area();
+        let th = match &win {
+            Some(w) if client_draws_title(w) => 0,
+            _ => TITLE_H,
+        };
+        if on {
+            if let Some(w) = &win {
+                if !self.restore.iter().any(|(r, _, _)| r == w) {
+                    let loc = self.space.element_location(w).unwrap_or_default();
+                    let size = self
+                        .space
+                        .element_geometry(w)
+                        .map(|g| g.size)
+                        .unwrap_or_else(|| (MIN_W, MIN_H).into());
+                    self.restore.push((w.clone(), loc, size));
+                }
+                self.space
+                    .map_element(w.clone(), (area.loc.x, area.loc.y + th), false);
+            }
+            surface.with_pending_state(|st| {
+                st.states.set(xdg_toplevel::State::Maximized);
+                st.size = Some((area.size.w, (area.size.h - th).max(MIN_H)).into());
+            });
+        } else {
+            let saved = win
+                .as_ref()
+                .and_then(|w| self.restore.iter().find(|(r, _, _)| r == w).cloned());
+            self.restore.retain(|(r, _, _)| Some(r) != win.as_ref());
+            surface.with_pending_state(|st| {
+                st.states.unset(xdg_toplevel::State::Maximized);
+                st.size = saved.as_ref().map(|(_, _, s)| *s);
+            });
+            if let (Some(w), Some((_, loc, _))) = (win, saved) {
+                self.space.map_element(w, loc, false);
+            }
+        }
+        surface.send_pending_configure();
+    }
+
+    /// Не даёт окну уехать под панель или за верхний край рабочей области.
+    pub fn clamp_windows(&mut self) {
+        if self.drag.is_some() {
+            return;
+        }
+        let area = self.work_area();
+        let moves: Vec<(Window, Point<i32, Logical>)> = self
+            .windows_z()
+            .into_iter()
+            .filter_map(|w| {
+                let (card, _) = self.card_of(&w)?;
+                if card.loc.y >= area.loc.y {
+                    return None;
+                }
+                let loc = self.space.element_location(&w)?;
+                Some((w, (loc.x, loc.y + area.loc.y - card.loc.y).into()))
+            })
+            .collect();
+        for (w, loc) in moves {
+            self.space.map_element(w, loc, false);
+        }
+    }
+
+    /// Запрос клиента xdg_toplevel.move (например, вкладки Chromium, CSD GTK).
+    pub fn client_move_request(&mut self, surface: &smithay::wayland::shell::xdg::ToplevelSurface) {
+        let win = self
+            .space
+            .elements()
+            .find(|w| w.toplevel() == Some(surface))
+            .cloned();
+        if let Some(win) = win {
+            let pos = self.pointer_location;
+            let loc = self.space.element_location(&win).unwrap_or_default();
+            self.focus_window(&win);
+            self.drag = Some(Drag::Move {
+                window: win,
+                offset: (pos.x - loc.x as f64, pos.y - loc.y as f64).into(),
+            });
+            self.drag_release_to_client = true;
+        }
+    }
+
+    pub fn client_resize_request(
+        &mut self,
+        surface: &smithay::wayland::shell::xdg::ToplevelSurface,
+        edges: u8,
+    ) {
+        let win = self
+            .space
+            .elements()
+            .find(|w| w.toplevel() == Some(surface))
+            .cloned();
+        if let Some(win) = win {
+            let pos = self.pointer_location;
+            self.start_resize(win, edges, pos);
+            self.drag_release_to_client = true;
+        }
     }
 
     /// Переключение рабочего стола: окна текущего «паркуются», окна нового возвращаются.
@@ -383,6 +720,7 @@ impl CausticState {
             .partition(|(ws, _, _)| *ws == id);
         self.parked = rest;
         for (_, w, loc) in mine {
+            self.appear.push((w.clone(), std::time::Instant::now()));
             self.space.map_element(w, loc, false);
         }
         self.focus_topmost();
@@ -398,7 +736,8 @@ impl CausticState {
         if let Some(w) = mapped {
             self.space.unmap_elem(&w);
         }
-        self.parked.retain(|(_, w, _)| w.toplevel() != Some(surface));
+        self.parked
+            .retain(|(_, w, _)| w.toplevel() != Some(surface));
         if self.drag.is_some() {
             self.drag = None;
         }
@@ -410,11 +749,19 @@ impl CausticState {
             KeyAction::CloseFocused => self.close_focused(),
             KeyAction::Workspace(n) => self.switch_workspace(n),
             KeyAction::WorkspaceNext => {
-                let next = if self.active_workspace >= 5 { 1 } else { self.active_workspace + 1 };
+                let next = if self.active_workspace >= 5 {
+                    1
+                } else {
+                    self.active_workspace + 1
+                };
                 self.switch_workspace(next);
             }
             KeyAction::WorkspacePrev => {
-                let prev = if self.active_workspace <= 1 { 5 } else { self.active_workspace - 1 };
+                let prev = if self.active_workspace <= 1 {
+                    5
+                } else {
+                    self.active_workspace - 1
+                };
                 self.switch_workspace(prev);
             }
             KeyAction::NextWindow => self.cycle_focus(),
@@ -431,4 +778,23 @@ fn client_draws_title(w: &Window) -> bool {
     w.toplevel()
         .map(|t| t.current_state().decoration_mode != Some(Mode::ServerSide))
         .unwrap_or(false)
+}
+
+fn process_alive(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|st| st.rsplit(')').next().map(|r| r.trim_start().chars().next()))
+        .flatten()
+        .is_some_and(|state| state != 'Z' && state != 'X')
+}
+
+/// Аргументы процесса из /proc/<pid>/cmdline с экранированием для `sh -c`.
+fn read_cmdline(pid: u32) -> Option<String> {
+    let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let parts: Vec<String> = raw
+        .split(|b| *b == 0)
+        .filter(|p| !p.is_empty())
+        .map(|p| format!("'{}'", String::from_utf8_lossy(p).replace('\'', "'\\''")))
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(" "))
 }

@@ -1,6 +1,7 @@
 use anyhow::{anyhow, Result};
 use caustic_common::ShaderUniforms;
 use smithay::reexports::glow::{self, Buffer, Context, HasContext, Program, VertexArray};
+use std::cell::Cell;
 
 #[allow(dead_code)]
 pub struct CausticShaderPipeline {
@@ -16,6 +17,8 @@ pub struct CausticShaderPipeline {
     /// Текущие обои и путь, из которого они загружены.
     pub wallpaper: Option<(String, super::wallpaper::WallpaperTexture)>,
     failed_wallpaper: String,
+    pub text_program: Program,
+    fade_alpha: Cell<f32>,
     quad_vao: VertexArray,
     quad_vbo: Buffer,
 }
@@ -31,6 +34,7 @@ impl CausticShaderPipeline {
         let shadow_frag = include_str!("../../../../shaders/drop_shadow.frag");
         let border_frag = include_str!("../../../../shaders/window_border.frag");
         let title_frag = include_str!("../../../../shaders/title_bar.frag");
+        let text_frag = include_str!("../../../../shaders/text.frag");
         let wall_frag = include_str!("../../../../shaders/wallpaper.frag");
         let corners_frag = include_str!("../../../../shaders/screen_corners.frag");
 
@@ -81,6 +85,8 @@ impl CausticShaderPipeline {
             screen_corners_program: link_program(gl, vert, corners_frag)?,
             wallpaper: None,
             failed_wallpaper: String::new(),
+            text_program: link_program(gl, vert, text_frag)?,
+            fade_alpha: Cell::new(0.0),
             quad_vao,
             quad_vbo,
         })
@@ -116,6 +122,8 @@ impl CausticShaderPipeline {
 
         if let Some((_, wp)) = &self.wallpaper {
             let prog = self.wallpaper_program;
+            // GL_DITHER включён по умолчанию и даёт «шахматную» сетку на мягких градиентах теней
+            gl.disable(glow::DITHER);
             gl.use_program(Some(prog));
             if let Some(loc) = gl.get_uniform_location(prog, "u_projection") {
                 gl.uniform_matrix_4_f32_slice(Some(&loc), false, &proj);
@@ -136,6 +144,9 @@ impl CausticShaderPipeline {
             if let Some(loc) = gl.get_uniform_location(prog, "u_mask_radii") {
                 gl.uniform_4_f32(Some(&loc), mr[0], mr[1], mr[2], mr[3]);
             }
+            if let Some(loc) = gl.get_uniform_location(prog, "u_fade_alpha") {
+                gl.uniform_1_f32(Some(&loc), self.fade_alpha.get());
+            }
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, Some(wp.texture));
             if let Some(loc) = gl.get_uniform_location(prog, "u_tex") {
@@ -148,6 +159,10 @@ impl CausticShaderPipeline {
             gl.use_program(None);
             return;
         }
+
+        // GL_DITHER включён по умолчанию и даёт «шахматную» сетку на мягких градиентах теней
+
+        gl.disable(glow::DITHER);
 
         gl.use_program(Some(self.caustic_bg_program));
         if let Some(loc) = gl.get_uniform_location(self.caustic_bg_program, "u_projection") {
@@ -185,9 +200,81 @@ impl CausticShaderPipeline {
             );
         }
 
+        if let Some(loc) = gl.get_uniform_location(self.caustic_bg_program, "u_fade_alpha") {
+            gl.uniform_1_f32(Some(&loc), self.fade_alpha.get());
+        }
         gl.bind_vertex_array(Some(self.quad_vao));
         gl.draw_arrays(glow::TRIANGLES, 0, 6);
         gl.bind_vertex_array(None);
+        gl.use_program(None);
+    }
+
+    /// Проявление окна: поверх карточки рисуется фон с заданной непрозрачностью.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn draw_fade_cover(
+        &self,
+        gl: &Context,
+        width: i32,
+        height: i32,
+        time_sec: f32,
+        accent_rgb: [f32; 3],
+        light_mix: f32,
+        intensity: f32,
+        rect: [f32; 4],
+        radius: f32,
+        alpha: f32,
+    ) {
+        self.fade_alpha.set(alpha.clamp(0.0, 1.0));
+        self.draw_caustic_background(
+            gl,
+            width,
+            height,
+            time_sec,
+            accent_rgb,
+            light_mix,
+            intensity,
+            Some((rect, [radius.max(0.5); 4])),
+        );
+        self.fade_alpha.set(0.0);
+    }
+
+    /// Готовая текстура с альфа-маской текста, рисуется цветом `color`.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn draw_text(
+        &self,
+        gl: &Context,
+        screen_w: f32,
+        screen_h: f32,
+        tex: glow::Texture,
+        rect: [f32; 4],
+        color: [f32; 4],
+    ) {
+        let [x, y, w, h] = rect;
+        let proj = ortho_rect(x, y, w, h, screen_w.max(1.0), screen_h.max(1.0));
+        let prog = self.text_program;
+        gl.enable(glow::BLEND);
+        gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+        // GL_DITHER включён по умолчанию и даёт «шахматную» сетку на мягких градиентах теней
+        gl.disable(glow::DITHER);
+        gl.use_program(Some(prog));
+        if let Some(loc) = gl.get_uniform_location(prog, "u_projection") {
+            gl.uniform_matrix_4_f32_slice(Some(&loc), false, &proj);
+        }
+        if let Some(loc) = gl.get_uniform_location(prog, "u_size") {
+            gl.uniform_2_f32(Some(&loc), w, h);
+        }
+        if let Some(loc) = gl.get_uniform_location(prog, "u_color") {
+            gl.uniform_4_f32(Some(&loc), color[0], color[1], color[2], color[3]);
+        }
+        gl.active_texture(glow::TEXTURE0);
+        gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+        if let Some(loc) = gl.get_uniform_location(prog, "u_tex") {
+            gl.uniform_1_i32(Some(&loc), 0);
+        }
+        gl.bind_vertex_array(Some(self.quad_vao));
+        gl.draw_arrays(glow::TRIANGLES, 0, 6);
+        gl.bind_vertex_array(None);
+        gl.bind_texture(glow::TEXTURE_2D, None);
         gl.use_program(None);
     }
 
@@ -218,6 +305,10 @@ impl CausticShaderPipeline {
         gl.enable(glow::BLEND);
         gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
 
+        // GL_DITHER включён по умолчанию и даёт «шахматную» сетку на мягких градиентах теней
+
+        gl.disable(glow::DITHER);
+
         gl.use_program(Some(self.shadow_program));
         if let Some(loc) = gl.get_uniform_location(self.shadow_program, "u_projection") {
             gl.uniform_matrix_4_f32_slice(Some(&loc), false, &proj);
@@ -236,10 +327,22 @@ impl CausticShaderPipeline {
         }
         let (mask_rect, mask_radii) = corner_mask.unwrap_or(([0.0; 4], [0.0; 4]));
         if let Some(loc) = gl.get_uniform_location(self.shadow_program, "u_mask_rect") {
-            gl.uniform_4_f32(Some(&loc), mask_rect[0], mask_rect[1], mask_rect[2], mask_rect[3]);
+            gl.uniform_4_f32(
+                Some(&loc),
+                mask_rect[0],
+                mask_rect[1],
+                mask_rect[2],
+                mask_rect[3],
+            );
         }
         if let Some(loc) = gl.get_uniform_location(self.shadow_program, "u_mask_radii") {
-            gl.uniform_4_f32(Some(&loc), mask_radii[0], mask_radii[1], mask_radii[2], mask_radii[3]);
+            gl.uniform_4_f32(
+                Some(&loc),
+                mask_radii[0],
+                mask_radii[1],
+                mask_radii[2],
+                mask_radii[3],
+            );
         }
 
         gl.bind_vertex_array(Some(self.quad_vao));
@@ -274,6 +377,10 @@ impl CausticShaderPipeline {
 
         gl.enable(glow::BLEND);
         gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+
+        // GL_DITHER включён по умолчанию и даёт «шахматную» сетку на мягких градиентах теней
+
+        gl.disable(glow::DITHER);
 
         gl.use_program(Some(self.border_program));
         if let Some(loc) = gl.get_uniform_location(self.border_program, "u_projection") {
@@ -321,6 +428,8 @@ impl CausticShaderPipeline {
         gl.enable(glow::BLEND);
         gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
         let prog = self.title_bar_program;
+        // GL_DITHER включён по умолчанию и даёт «шахматную» сетку на мягких градиентах теней
+        gl.disable(glow::DITHER);
         gl.use_program(Some(prog));
         if let Some(loc) = gl.get_uniform_location(prog, "u_projection") {
             gl.uniform_matrix_4_f32_slice(Some(&loc), false, &proj);
@@ -349,7 +458,11 @@ impl CausticShaderPipeline {
 
     /// Синхронизирует обои с конфигом (пусто — каустика). Ошибку загрузки логирует один раз.
     pub unsafe fn sync_wallpaper(&mut self, gl: &Context, path: &str) {
-        let cur = self.wallpaper.as_ref().map(|(p, _)| p.as_str()).unwrap_or("");
+        let cur = self
+            .wallpaper
+            .as_ref()
+            .map(|(p, _)| p.as_str())
+            .unwrap_or("");
         if cur == path || self.failed_wallpaper == path {
             return;
         }
@@ -361,7 +474,9 @@ impl CausticShaderPipeline {
             return;
         }
         let full = if let Some(rest) = path.strip_prefix("~/") {
-            std::env::var("HOME").map(|h| format!("{h}/{rest}")).unwrap_or_else(|_| path.to_string())
+            std::env::var("HOME")
+                .map(|h| format!("{h}/{rest}"))
+                .unwrap_or_else(|_| path.to_string())
         } else {
             path.to_string()
         };
@@ -387,6 +502,8 @@ impl CausticShaderPipeline {
         gl.disable(glow::SCISSOR_TEST);
         gl.enable(glow::BLEND);
         gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+        // GL_DITHER включён по умолчанию и даёт «шахматную» сетку на мягких градиентах теней
+        gl.disable(glow::DITHER);
         gl.use_program(Some(prog));
         if let Some(loc) = gl.get_uniform_location(prog, "u_projection") {
             gl.uniform_matrix_4_f32_slice(Some(&loc), false, &proj);
@@ -407,6 +524,8 @@ impl CausticShaderPipeline {
     }
 
     pub unsafe fn apply_uniforms(&self, gl: &Context, u: &ShaderUniforms) {
+        // GL_DITHER включён по умолчанию и даёт «шахматную» сетку на мягких градиентах теней
+        gl.disable(glow::DITHER);
         gl.use_program(Some(self.surface_program));
         if let Some(loc) = gl.get_uniform_location(self.surface_program, "u_radius") {
             gl.uniform_1_f32(Some(&loc), u.corner_radius);

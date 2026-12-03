@@ -36,6 +36,8 @@ pub enum IpcRequest {
     SetLayout(LayoutMode),
     ToggleFloating,
     FocusWindow(u64),
+    /// Вывести окна приложения (по app_id) на передний план, переключив стол при необходимости.
+    FocusApp(String),
     CloseFocused,
     SetXkbLayout(String),
     UpdateShader(ShaderUniforms),
@@ -66,7 +68,16 @@ pub struct SnapshotState {
     pub outputs: Vec<OutputSnapshot>,
     pub workspaces: Vec<WorkspaceSnapshot>,
     pub windows: Vec<WindowSnapshot>,
+    /// Реестр приложений: процессы, запущенные с графическим окном, в том числе уже без окон.
+    pub apps: Vec<AppSnapshot>,
     pub shaders: ShaderUniforms,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppSnapshot {
+    pub app_id: String,
+    pub pid: u32,
+    pub windows: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

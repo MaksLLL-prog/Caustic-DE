@@ -144,6 +144,10 @@ fn handle_request(state: &mut CausticState, req: IpcRequest) -> IpcResponse {
             }
             IpcResponse::Ok
         }
+        IpcRequest::FocusApp(app_id) => {
+            state.focus_app(&app_id);
+            IpcResponse::Ok
+        }
         IpcRequest::ReloadConfig => {
             if let Ok(fresh) = caustic_common::CausticConfig::load_from_file(
                 &caustic_common::CausticConfig::default_path(),

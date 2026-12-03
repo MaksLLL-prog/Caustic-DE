@@ -8,7 +8,8 @@ uniform vec3 u_accent;
 uniform float u_light_mix;
 uniform float u_intensity;
 uniform vec4 u_mask_rect;   // x, y, w, h окна в пикселях (режим угловой заплатки)
-uniform vec4 u_mask_radii;  // tl, tr, br, bl; все 0 — обычный фон на весь экран
+uniform vec4 u_mask_radii;
+uniform float u_fade_alpha;  // >0: заливка прямоугольника u_mask_rect с этой непрозрачностью (проявление окон)  // tl, tr, br, bl; все 0 — обычный фон на весь экран
 
 out vec4 frag_color;
 
@@ -45,7 +46,8 @@ float corner_cap_coverage(vec2 px, vec4 rect, vec4 radii) {
     vec2 q = abs(p) - half_size + vec2(r);
     if (q.x < -1.0 || q.y < -1.0 || abs(p.x) > half_size.x + 1.0 || abs(p.y) > half_size.y + 1.0) return 0.0;
     float d = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
-    return smoothstep(-0.5, 0.5, d);
+    // заплатка чуть заходит под рамку, чтобы не оставалось светлой каймы клиента
+    return smoothstep(-1.25, -0.25, d);
 }
 
 // Треугольный шум ±1 LSB: убирает ступени (banding) на тёмном градиенте.
@@ -59,7 +61,15 @@ float dither(vec2 p) {
 
 void main() {
     float cap = 1.0;
-    if (any(greaterThan(u_mask_radii, vec4(0.0)))) {
+    if (u_fade_alpha > 0.0) {
+        vec2 hs = u_mask_rect.zw * 0.5;
+        vec2 pp = v_uv * u_resolution - (u_mask_rect.xy + hs);
+        float rr = u_mask_radii.x;
+        vec2 qq = abs(pp) - hs + vec2(rr);
+        float dd = min(max(qq.x, qq.y), 0.0) + length(max(qq, 0.0)) - rr;
+        cap = (1.0 - smoothstep(-0.5, 0.5, dd)) * u_fade_alpha;
+        if (cap <= 0.001) discard;
+    } else if (any(greaterThan(u_mask_radii, vec4(0.0)))) {
         cap = corner_cap_coverage(v_uv * u_resolution, u_mask_rect, u_mask_radii);
         if (cap <= 0.001) discard;
     }
@@ -77,8 +87,9 @@ void main() {
     vec3 dark_col = mix(vec3(0.045, 0.062, 0.098), u_accent * 0.14 + vec3(0.03, 0.05, 0.09), radial)
         + (u_accent * (caustics * 0.48) + vec3(0.75, 0.92, 1.0) * (pow(caustics, 2.2) * 0.28))
         * (0.68 + 0.32 * radial);
-    vec3 light_col = mix(vec3(0.91, 0.945, 0.985), u_accent * 0.25 + vec3(0.84, 0.91, 0.98), radial * 0.55)
-        + mix(u_accent, vec3(1.0), 0.45) * (caustics * 0.24);
+    // Светлая тема: голубая «вода» с белыми бликами каустики (а не выбеленный экран).
+    vec3 light_col = mix(vec3(0.70, 0.83, 0.94), u_accent * 0.20 + vec3(0.60, 0.77, 0.93), radial * 0.60)
+        + vec3(1.0) * (caustics * 0.34 + pow(caustics, 2.0) * 0.18);
     vec3 col = mix(dark_col, light_col, u_light_mix);
     col += dither(v_uv * u_resolution);
     frag_color = vec4(clamp(col, 0.0, 1.0), cap);

@@ -12,6 +12,7 @@ pub const BAR_PAD_SIDE: f32 = 12.0;
 
 pub const TILE_GAP: f32 = 9.0;
 pub const DOCK_ITEMS: f32 = 6.0;
+pub const DOCK_MAX_EXTRA: f32 = 6.0;
 pub const DOCK_SEPARATOR: f32 = 1.0;
 pub const DOCK_INNER_PAD_X: f32 = 12.0;
 pub const DOCK_INNER_PAD_TOP: f32 = 9.0;
@@ -75,7 +76,13 @@ impl Theme {
             .unwrap_or_default()
     }
 
-    pub fn build(mode: &str, accent_hex: &str, corner: f32, bar_height: u32, dock_height: u32) -> Self {
+    pub fn build(
+        mode: &str,
+        accent_hex: &str,
+        corner: f32,
+        bar_height: u32,
+        dock_height: u32,
+    ) -> Self {
         // "auto" определить из оболочки нельзя — считаем тёмной.
         let dark = mode != "light";
         let accent = parse_hex(accent_hex).unwrap_or(Color::from_rgb(0.2196, 0.7412, 0.9725));
@@ -208,7 +215,9 @@ impl Theme {
             + DOCK_INNER_PAD_BOTTOM
     }
     pub fn dock_surface_w(&self) -> u32 {
-        (self.dock_capsule_w() + 2.0 * DOCK_SHADOW_PAD_X) as u32
+        // запас под значки запущенных приложений, которых нет среди закреплённых
+        (self.dock_capsule_w() + DOCK_MAX_EXTRA * (self.tile + TILE_GAP) + 2.0 * DOCK_SHADOW_PAD_X)
+            as u32
     }
     pub fn dock_surface_h(&self) -> u32 {
         (self.dock_capsule_h() + DOCK_SHADOW_PAD_TOP + DOCK_SHADOW_PAD_BOTTOM) as u32

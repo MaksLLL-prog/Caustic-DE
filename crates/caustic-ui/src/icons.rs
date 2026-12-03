@@ -21,6 +21,8 @@ const SUN_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0
 const IMAGE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="M21 16l-5-5-8 8"/></svg>"##;
 const MUTE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="16" y1="9.5" x2="21" y2="14.5"/><line x1="21" y1="9.5" x2="16" y2="14.5"/></svg>"##;
 const CLOSE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>"##;
+const BLUETOOTH_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6.5 7.5 17.5 16.5 12 21 12 3 17.5 7.5 6.5 16.5"/></svg>"##;
+const BACK_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 5 8 12 15 19"/></svg>"##;
 const CHECK_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 12.5 10 17.5 19 7.5"/></svg>"##;
 
 #[derive(Clone, Copy)]
@@ -44,6 +46,8 @@ pub enum IconKind {
     Mute,
     Close,
     Check,
+    Bluetooth,
+    Back,
 }
 
 pub fn view<'a, Message: 'a>(kind: IconKind, size: f32, color: Color) -> Element<'a, Message> {
@@ -67,6 +71,8 @@ pub fn view<'a, Message: 'a>(kind: IconKind, size: f32, color: Color) -> Element
         IconKind::Mute => MUTE_SVG,
         IconKind::Close => CLOSE_SVG,
         IconKind::Check => CHECK_SVG,
+        IconKind::Bluetooth => BLUETOOTH_SVG,
+        IconKind::Back => BACK_SVG,
     };
 
     Svg::new(Handle::from_memory(bytes))

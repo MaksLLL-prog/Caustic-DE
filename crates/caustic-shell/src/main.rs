@@ -50,6 +50,9 @@ struct CausticShell {
     clock_label: String,
     dock_id: Option<Id>,
     cc_id: Option<Id>,
+    cc_backdrop: Option<Id>,
+    cc_page: ui::control_center::Page,
+    cc: services::system::CcData,
 }
 
 #[to_layer_message(multi)]
@@ -61,6 +64,15 @@ pub enum Message {
     LockSession,
     SetVolume(u8),
     SpawnApp(String),
+    FocusApp(String),
+    CcPage(ui::control_center::Page),
+    CcLoaded(services::system::CcData),
+    WifiToggle(bool),
+    WifiConnect(String),
+    BtToggle(bool),
+    BtConnect(String, bool),
+    SetBrightness(u8),
+    SetSink(u32),
     ToggleControlCenter,
     ToggleMute,
     ToggleTheme,
@@ -101,6 +113,9 @@ impl CausticShell {
                 clock_label: read_clock_label(),
                 dock_id: Some(dock_id),
                 cc_id: None,
+                cc_backdrop: None,
+                cc_page: Default::default(),
+                cc: Default::default(),
             },
             Task::batch([
                 spawn_dock,
@@ -146,6 +161,9 @@ impl CausticShell {
         if self.cc_id == Some(id) {
             self.cc_id = None;
         }
+        if self.cc_backdrop == Some(id) {
+            self.cc_backdrop = None;
+        }
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -187,11 +205,33 @@ impl CausticShell {
             }
             Message::ToggleControlCenter => {
                 if let Some(id) = self.cc_id.take() {
-                    return Task::done(Message::RemoveWindow(id));
+                    let mut close = vec![Task::done(Message::RemoveWindow(id))];
+                    if let Some(b) = self.cc_backdrop.take() {
+                        close.push(Task::done(Message::RemoveWindow(b)));
+                    }
+                    return Task::batch(close);
                 }
                 let id = Id::unique();
                 self.cc_id = Some(id);
-                Task::done(Message::NewLayerShell {
+                self.cc_page = Default::default();
+                // Прозрачная подложка на весь экран: клик вне панели закрывает Control Center.
+                // Клавиатуру не забирает — активное приложение остаётся активным.
+                let backdrop = Id::unique();
+                self.cc_backdrop = Some(backdrop);
+                let backdrop_task = Task::done(Message::NewLayerShell {
+                    settings: NewLayerShellSettings {
+                        size: None,
+                        exclusive_zone: Some(-1),
+                        anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+                        layer: Layer::Overlay,
+                        margin: Some((0, 0, 0, 0)),
+                        keyboard_interactivity: KeyboardInteractivity::None,
+                        use_last_output: false,
+                        ..Default::default()
+                    },
+                    id: backdrop,
+                });
+                let panel_task = Task::done(Message::NewLayerShell {
                     settings: NewLayerShellSettings {
                         size: Some((ui::control_center::WIDTH, ui::control_center::HEIGHT)),
                         exclusive_zone: None,
@@ -204,7 +244,84 @@ impl CausticShell {
                         ..Default::default()
                     },
                     id,
+                });
+                Task::batch([
+                    backdrop_task,
+                    panel_task,
+                    Task::perform(services::system::read(), Message::CcLoaded),
+                ])
+            }
+            Message::FocusApp(app_id) => {
+                let _ = ipc_client::focus_app(&app_id);
+                Task::perform(fetch_state_and_clock(), |(snap, clock)| {
+                    Message::SnapshotLoaded(snap, clock)
                 })
+            }
+            Message::CcPage(page) => {
+                self.cc_page = page;
+                Task::perform(services::system::read(), Message::CcLoaded)
+            }
+            Message::CcLoaded(data) => {
+                self.cc = data;
+                Task::none()
+            }
+            Message::WifiToggle(on) => {
+                self.cc.wifi_on = on;
+                Task::perform(
+                    services::system::run_then_read(
+                        "nmcli",
+                        vec![
+                            "radio".into(),
+                            "wifi".into(),
+                            if on { "on" } else { "off" }.into(),
+                        ],
+                    ),
+                    Message::CcLoaded,
+                )
+            }
+            Message::WifiConnect(ssid) => Task::perform(
+                services::system::run_then_read(
+                    "nmcli",
+                    vec!["dev".into(), "wifi".into(), "connect".into(), ssid],
+                ),
+                Message::CcLoaded,
+            ),
+            Message::BtToggle(on) => {
+                self.cc.bt_on = on;
+                Task::perform(
+                    services::system::run_then_read(
+                        "bluetoothctl",
+                        vec!["power".into(), if on { "on" } else { "off" }.into()],
+                    ),
+                    Message::CcLoaded,
+                )
+            }
+            Message::BtConnect(mac, connected) => Task::perform(
+                services::system::run_then_read(
+                    "bluetoothctl",
+                    vec![if connected { "disconnect" } else { "connect" }.into(), mac],
+                ),
+                Message::CcLoaded,
+            ),
+            Message::SetBrightness(pct) => {
+                self.cc.brightness = Some(pct);
+                let _ = std::process::Command::new("brightnessctl")
+                    .args(["set", &format!("{pct}%")])
+                    .stdout(std::process::Stdio::null())
+                    .spawn();
+                Task::none()
+            }
+            Message::SetSink(id) => {
+                for s in &mut self.cc.sinks {
+                    s.default = s.id == id;
+                }
+                Task::perform(
+                    services::system::run_then_read(
+                        "wpctl",
+                        vec!["set-default".into(), id.to_string()],
+                    ),
+                    Message::CcLoaded,
+                )
             }
             Message::ToggleMute => {
                 services::audio::toggle_mute();
@@ -219,9 +336,15 @@ impl CausticShell {
                 Task::none()
             }
             Message::OpenSettings => {
-                let close = self.cc_id.take().map(|id| Task::done(Message::RemoveWindow(id)));
+                let mut closing = Vec::new();
+                if let Some(id) = self.cc_id.take() {
+                    closing.push(Task::done(Message::RemoveWindow(id)));
+                }
+                if let Some(id) = self.cc_backdrop.take() {
+                    closing.push(Task::done(Message::RemoveWindow(id)));
+                }
                 let _ = self.update(Message::SpawnApp("@settings".into()));
-                close.unwrap_or_else(Task::none)
+                Task::batch(closing)
             }
             Message::LockFromCenter => {
                 let _ = ipc_client::lock_session();
@@ -229,7 +352,13 @@ impl CausticShell {
             }
             Message::Tick => {
                 self.reload_theme_if_changed();
+                let cc_refresh = self
+                    .cc_id
+                    .is_some()
+                    .then(|| Task::perform(services::system::read(), Message::CcLoaded))
+                    .unwrap_or_else(Task::none);
                 Task::batch([
+                    cc_refresh,
                     Task::perform(fetch_state_and_clock(), |(snap, clock)| {
                         Message::SnapshotLoaded(snap, clock)
                     }),
@@ -250,8 +379,11 @@ impl CausticShell {
     }
 
     fn view(&self, id: Id) -> Element<'_, Message> {
+        if self.cc_backdrop == Some(id) {
+            return ui::control_center::backdrop();
+        }
         if self.cc_id == Some(id) {
-            return ui::control_center::view(&self.theme, &self.sys);
+            return ui::control_center::view(&self.theme, &self.sys, self.cc_page, &self.cc);
         }
         if self.dock_id == Some(id) {
             return ui::dock::view(&self.theme, self.snapshot.as_ref());
@@ -269,7 +401,12 @@ impl CausticShell {
 fn toggle_theme_in_config() {
     let path = caustic_common::CausticConfig::default_path();
     if let Ok(mut cfg) = caustic_common::CausticConfig::load_from_file(&path) {
-        cfg.appearance.theme_mode = if cfg.appearance.theme_mode == "light" { "dark" } else { "light" }.into();
+        cfg.appearance.theme_mode = if cfg.appearance.theme_mode == "light" {
+            "dark"
+        } else {
+            "light"
+        }
+        .into();
         if let Ok(raw) = toml::to_string_pretty(&cfg) {
             let tmp = path.with_extension("toml.tmp");
             if std::fs::write(&tmp, raw).is_ok() {
@@ -332,6 +469,7 @@ fn default_snapshot() -> SnapshotState {
         outputs: vec![],
         workspaces: vec![],
         windows: vec![],
+        apps: vec![],
         shaders: caustic_common::ShaderUniforms {
             corner_radius: 12.0,
             blur_radius: 10.0,

@@ -38,6 +38,14 @@ pub struct OutputRuntime {
     pub vrr: VrrMode,
 }
 
+#[derive(Debug, Clone)]
+pub struct AppRecord {
+    pub app_id: String,
+    pub pid: u32,
+    /// Командная строка процесса (из /proc) — по ней приложение перезапускается.
+    pub cmd: String,
+}
+
 pub struct CausticState {
     pub display_handle: DisplayHandle,
     pub loop_handle: LoopHandle<'static, Self>,
@@ -66,6 +74,26 @@ pub struct CausticState {
     pub pointer_location: Point<f64, Logical>,
     pub space: Space<Window>,
     /// окна неактивных рабочих столов: (стол, окно, положение)
+    /// Перетаскивание начато по запросу клиента: отпускание кнопки нужно передать ему.
+    pub drag_release_to_client: bool,
+    /// Super физически нажат (защита от «залипшего» модификатора при потере фокуса окна).
+    pub super_down: bool,
+    pub primary_selection_state:
+        smithay::wayland::selection::primary_selection::PrimarySelectionState,
+    pub xdg_activation_state: smithay::wayland::xdg_activation::XdgActivationState,
+    /// Размер и позиция окна до разворачивания.
+    pub restore: Vec<(
+        smithay::desktop::Window,
+        smithay::utils::Point<i32, smithay::utils::Logical>,
+        smithay::utils::Size<i32, smithay::utils::Logical>,
+    )>,
+    /// Реестр приложений (App ≠ Window): живёт, пока жив процесс, даже без окон.
+    pub apps: Vec<AppRecord>,
+    pub popups: smithay::desktop::PopupManager,
+    /// Окна, которым отправлен запрос закрытия: если клиент не ответил — завершаем принудительно.
+    /// Окна, которые только что появились (открытие, возврат на стол): плавное проявление.
+    pub appear: Vec<(smithay::desktop::Window, Instant)>,
+    pub closing: Vec<(smithay::desktop::Window, Instant)>,
     pub parked: Vec<(WorkspaceId, Window, Point<i32, Logical>)>,
     pub drag: Option<crate::window_mgmt::Drag>,
     pub outputs: Vec<OutputRuntime>,
@@ -94,6 +122,12 @@ impl CausticState {
         let dmabuf_state = DmabufState::new();
         let session_lock_state = SessionLockManagerState::new::<Self, _>(&display_handle, |_| true);
         let data_device_state = DataDeviceState::new::<Self>(&display_handle);
+        let primary_selection_state =
+            smithay::wayland::selection::primary_selection::PrimarySelectionState::new::<Self>(
+                &display_handle,
+            );
+        let xdg_activation_state =
+            smithay::wayland::xdg_activation::XdgActivationState::new::<Self>(&display_handle);
         let shm_state = ShmState::new::<Self>(&display_handle, vec![]);
         let mut seat_state = SeatState::new();
         let mut seat = seat_state.new_wl_seat(&display_handle, "seat0");
@@ -133,6 +167,15 @@ impl CausticState {
             seat,
             pointer_location: (0.0, 0.0).into(),
             space: Space::default(),
+            drag_release_to_client: false,
+            super_down: false,
+            primary_selection_state,
+            xdg_activation_state,
+            restore: Vec::new(),
+            apps: Vec::new(),
+            popups: smithay::desktop::PopupManager::default(),
+            appear: Vec::new(),
+            closing: Vec::new(),
             parked: Vec::new(),
             drag: None,
             outputs: vec![],
@@ -166,7 +209,7 @@ impl CausticState {
     }
 
     /// (app_id, title) окна из xdg-toplevel.
-    fn window_identity(window: &Window) -> (String, String) {
+    pub(crate) fn window_identity(window: &Window) -> (String, String) {
         window
             .toplevel()
             .map(|t| {
@@ -226,7 +269,21 @@ impl CausticState {
             .map(|w| w.title.clone())
             .filter(|t| !t.is_empty());
 
+        let apps = self
+            .apps
+            .iter()
+            .map(|a| caustic_common::ipc::AppSnapshot {
+                app_id: a.app_id.clone(),
+                pid: a.pid,
+                windows: windows
+                    .iter()
+                    .filter(|w| w.app_id.eq_ignore_ascii_case(&a.app_id))
+                    .count() as u32,
+            })
+            .collect();
+
         SnapshotState {
+            apps,
             active_workspace: self.active_workspace,
             layout: self.layout_mode,
             xkb_layout: self.active_xkb_layout.clone(),

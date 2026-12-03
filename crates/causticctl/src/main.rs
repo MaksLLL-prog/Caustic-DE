@@ -17,9 +17,15 @@ struct Cli {
 #[derive(Subcommand)]
 enum Commands {
     Status,
-    Workspace { id: u8 },
-    Layout { mode: String },
-    Keymap { layout: String },
+    Workspace {
+        id: u8,
+    },
+    Layout {
+        mode: String,
+    },
+    Keymap {
+        layout: String,
+    },
     Output {
         name: String,
         #[arg(long)]

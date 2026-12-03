@@ -328,8 +328,6 @@ See [LICENSE](LICENSE) for details.
 
 <img width="100" alt="Caustic DE logo" src="https://github.com/user-attachments/assets/3fc0dfdf-a050-4b41-8517-0a647a28f26f" />
 
-**Caustic DE**
-
 *Fast. Convenient. Beautiful.*
 
 A different approach to the Linux desktop.
@@ -340,7 +338,6 @@ A different approach to the Linux desktop.
 [GitHub](https://github.com/MaksLLL-prog/Caustic-DE) ·
 [Issues](https://github.com/MaksLLL-prog/Caustic-DE/issues)
 
-<br>
 
 <sub>Built with</sub>
 

@@ -114,16 +114,22 @@ fn main() -> Result<()> {
     };
 
     info!("Wayland-сокет готов: {}", socket_name);
-    event_loop.run(None, &mut state, |comp_state| {
-        if config_dirty.swap(false, std::sync::atomic::Ordering::SeqCst) {
-            match CausticConfig::load_from_file(&reload_path) {
-                Ok(fresh) => comp_state.config = fresh,
-                Err(err) => warn!("Конфиг не применён: {err:#}"),
+    event_loop.run(
+        Some(std::time::Duration::from_millis(250)),
+        &mut state,
+        |comp_state| {
+            if config_dirty.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                match CausticConfig::load_from_file(&reload_path) {
+                    Ok(fresh) => comp_state.config = fresh,
+                    Err(err) => warn!("Конфиг не применён: {err:#}"),
+                }
             }
-        }
-        comp_state.space.refresh();
-        comp_state.flush_clients();
-    })?;
+            comp_state.space.refresh();
+            comp_state.popups.cleanup();
+            comp_state.reap_closing();
+            comp_state.flush_clients();
+        },
+    )?;
 
     if let Some(mut child) = shell_child.take() {
         let _ = child.kill();

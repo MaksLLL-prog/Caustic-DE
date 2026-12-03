@@ -54,18 +54,29 @@ struct App {
     status: String,
 }
 
-const ACCENTS: [&str; 7] = ["#38BDF8", "#818CF8", "#C084FC", "#F472B6", "#FB7185", "#34D399", "#FBBF24"];
+const ACCENTS: [&str; 7] = [
+    "#38BDF8", "#818CF8", "#C084FC", "#F472B6", "#FB7185", "#34D399", "#FBBF24",
+];
 
 impl App {
     fn new() -> (Self, Task<Msg>) {
-        let cfg = CausticConfig::load_from_file(&CausticConfig::default_path())
-            .unwrap_or_else(|_| toml::from_str(include_str!("../../../config/caustic.toml")).expect("builtin config"));
+        let cfg =
+            CausticConfig::load_from_file(&CausticConfig::default_path()).unwrap_or_else(|_| {
+                toml::from_str(include_str!("../../../config/caustic.toml"))
+                    .expect("builtin config")
+            });
         let files = find_wallpapers();
         let tasks: Vec<Task<Msg>> = files
             .iter()
             .map(|p| {
                 let p = p.clone();
-                Task::perform(async move { let t = thumb(&p); (p, t) }, |(p, t)| Msg::Thumb(p, t))
+                Task::perform(
+                    async move {
+                        let t = thumb(&p);
+                        (p, t)
+                    },
+                    |(p, t)| Msg::Thumb(p, t),
+                )
             })
             .collect();
         let app = App {
@@ -102,7 +113,9 @@ impl App {
                 self.save();
             }
             Msg::AccentInput(s) => {
-                let ok = s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit());
+                let ok = s.len() == 7
+                    && s.starts_with('#')
+                    && s[1..].chars().all(|c| c.is_ascii_hexdigit());
                 self.accent_input = s.clone();
                 if ok {
                     a.accent_color = s.to_uppercase();
@@ -146,9 +159,15 @@ impl App {
 
     fn view(&self) -> Element<'_, Msg> {
         let t = &self.theme;
-        let tabs = [(Tab::Look, "Оформление"), (Tab::Wallpaper, "Обои"), (Tab::Shell, "Оболочка")]
-            .into_iter()
-            .fold(column![text("Настройки").size(20).color(t.text)].spacing(6), |col, (tab, name)| {
+        let tabs = [
+            (Tab::Look, "Оформление"),
+            (Tab::Wallpaper, "Обои"),
+            (Tab::Shell, "Оболочка"),
+        ]
+        .into_iter()
+        .fold(
+            column![text("Настройки").size(20).color(t.text)].spacing(6),
+            |col, (tab, name)| {
                 let on = self.tab == tab;
                 col.push(
                     button(text(name).size(14))
@@ -158,14 +177,29 @@ impl App {
                         .style(move |_, _| button::Style {
                             background: on.then(|| t.accent_a(0.18).into()),
                             text_color: if on { t.accent } else { t.text_muted },
-                            border: Border { radius: t.r_small().into(), ..Default::default() },
+                            border: Border {
+                                radius: t.r_small().into(),
+                                ..Default::default()
+                            },
                             ..Default::default()
                         }),
                 )
+            },
+        );
+        let sidebar = container(tabs.padding(16))
+            .width(190)
+            .height(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(
+                    if t.dark {
+                        Color::from_rgba(0.0, 0.0, 0.0, 0.28)
+                    } else {
+                        t.tint(0.06)
+                    }
+                    .into(),
+                ),
+                ..Default::default()
             });
-        let sidebar = container(tabs.padding(16)).width(190).height(Length::Fill).style(move |_| {
-            container::Style { background: Some(t.tint(0.5).into()), ..Default::default() }
-        });
 
         let body: Element<_> = match self.tab {
             Tab::Look => self.look(),
@@ -175,7 +209,10 @@ impl App {
         let footer = text(&self.status).size(12).color(t.text_dim);
         row![
             sidebar,
-            column![scrollable(container(body).padding(24)).height(Length::Fill), container(footer).padding([6, 24])]
+            column![
+                scrollable(container(body).padding(24)).height(Length::Fill),
+                container(footer).padding([6, 24])
+            ]
         ]
         .into()
     }
@@ -186,8 +223,12 @@ impl App {
             .padding(18)
             .width(Length::Fill)
             .style(move |_| container::Style {
-                background: Some(t.tint(0.55).into()),
-                border: Border { radius: t.r_tile().into(), width: 1.0, color: t.glass_border },
+                background: Some(t.tint(0.045).into()),
+                border: Border {
+                    radius: t.r_tile().into(),
+                    width: 1.0,
+                    color: t.glass_border,
+                },
                 ..Default::default()
             })
             .into()
@@ -219,27 +260,76 @@ impl App {
             self.card(
                 "Тема",
                 column![
-                    toggler(a.theme_mode != "light").label("Тёмная тема").on_toggle(Msg::Dark),
+                    toggler(a.theme_mode != "light")
+                        .label("Тёмная тема")
+                        .on_toggle(Msg::Dark),
                     swatches,
-                    row![text("Свой цвет").size(13).color(t.text_muted), text_input("#38BDF8", &self.accent_input).on_input(Msg::AccentInput).width(120)]
-                        .spacing(12)
-                        .align_y(Alignment::Center),
+                    row![
+                        text("Свой цвет").size(13).color(t.text_muted),
+                        text_input("#38BDF8", &self.accent_input)
+                            .on_input(Msg::AccentInput)
+                            .width(120)
+                    ]
+                    .spacing(12)
+                    .align_y(Alignment::Center),
                 ]
             ),
             self.card(
                 "Скругления и рамки",
                 column![
-                    self.slider("Углы окон", a.corner_radius, 0.0..=28.0, 1.0, Msg::Corner, "px"),
-                    self.slider("Углы экрана", a.screen_corner_radius, 0.0..=40.0, 1.0, Msg::ScreenCorner, "px"),
-                    self.slider("Толщина рамки", a.border_width, 0.0..=4.0, 1.0, Msg::Border, "px"),
-                    self.slider("Тень окон", self.cfg.shaders.shadow_elevation, 0.0..=60.0, 1.0, Msg::Shadow, "px"),
+                    self.slider(
+                        "Углы окон",
+                        a.corner_radius,
+                        0.0..=28.0,
+                        1.0,
+                        Msg::Corner,
+                        "px"
+                    ),
+                    self.slider(
+                        "Углы экрана",
+                        a.screen_corner_radius,
+                        0.0..=40.0,
+                        1.0,
+                        Msg::ScreenCorner,
+                        "px"
+                    ),
+                    self.slider(
+                        "Толщина рамки",
+                        a.border_width,
+                        0.0..=4.0,
+                        1.0,
+                        Msg::Border,
+                        "px"
+                    ),
+                    self.slider(
+                        "Тень окон",
+                        self.cfg.shaders.shadow_elevation,
+                        0.0..=60.0,
+                        1.0,
+                        Msg::Shadow,
+                        "px"
+                    ),
                 ]
             ),
             self.card(
                 "Каустика",
                 column![
-                    self.slider("Яркость", a.caustic_intensity, 0.0..=2.0, 0.05, Msg::Intensity, ""),
-                    self.slider("Скорость", a.caustic_speed, 0.0..=3.0, 0.05, Msg::Speed, "×"),
+                    self.slider(
+                        "Яркость",
+                        a.caustic_intensity,
+                        0.0..=2.0,
+                        0.05,
+                        Msg::Intensity,
+                        ""
+                    ),
+                    self.slider(
+                        "Скорость",
+                        a.caustic_speed,
+                        0.0..=3.0,
+                        0.05,
+                        Msg::Speed,
+                        "×"
+                    ),
                 ]
             ),
         ]
@@ -249,17 +339,33 @@ impl App {
 
     fn shell(&self) -> Element<'_, Msg> {
         let s = &self.cfg.shell;
-        column![
-            self.card(
-                "Панель и док",
-                column![
-                    self.slider("Высота панели", s.bar_height as f32, 28.0..=56.0, 1.0, Msg::BarH, "px"),
-                    self.slider("Высота дока", s.dock_height as f32, 44.0..=96.0, 1.0, Msg::DockH, "px"),
-                    toggler(s.dock_auto_hide).label("Автоскрытие дока").on_toggle(Msg::AutoHide),
-                    text("Высота панели и дока применяется после перезапуска caustic-shell.").size(12).color(self.theme.text_dim),
-                ]
-            ),
-        ]
+        column![self.card(
+            "Панель и док",
+            column![
+                self.slider(
+                    "Высота панели",
+                    s.bar_height as f32,
+                    28.0..=56.0,
+                    1.0,
+                    Msg::BarH,
+                    "px"
+                ),
+                self.slider(
+                    "Высота дока",
+                    s.dock_height as f32,
+                    44.0..=96.0,
+                    1.0,
+                    Msg::DockH,
+                    "px"
+                ),
+                toggler(s.dock_auto_hide)
+                    .label("Автоскрытие дока")
+                    .on_toggle(Msg::AutoHide),
+                text("Высота панели и дока применяется после перезапуска caustic-shell.")
+                    .size(12)
+                    .color(self.theme.text_dim),
+            ]
+        ),]
         .into()
     }
 
@@ -269,11 +375,18 @@ impl App {
         let tile = |label: &str, handle: Option<&img::Handle>, value: String| {
             let on = *cur == value;
             let inner: Element<Msg> = match handle {
-                Some(h) => img(h.clone()).width(Length::Fill).height(84).content_fit(iced::ContentFit::Cover).into(),
+                Some(h) => img(h.clone())
+                    .width(Length::Fill)
+                    .height(84)
+                    .content_fit(iced::ContentFit::Cover)
+                    .into(),
                 None => container(text(label.to_string()).size(12).color(t.text_muted))
                     .center(Length::Fill)
                     .height(84)
-                    .style(move |_| container::Style { background: Some(t.tint(0.7).into()), ..Default::default() })
+                    .style(move |_| container::Style {
+                        background: Some(t.tint(0.06).into()),
+                        ..Default::default()
+                    })
                     .into(),
             };
             button(inner)
@@ -312,7 +425,8 @@ impl App {
             self.card("Обои", column![text(hint).size(12).color(t.text_dim), grid]),
             self.card(
                 "Свой файл",
-                column![text_input("/путь/к/картинке.jpg", &self.wall_input).on_input(Msg::WallpaperInput)]
+                column![text_input("/путь/к/картинке.jpg", &self.wall_input)
+                    .on_input(Msg::WallpaperInput)]
             ),
         ]
         .spacing(16)
@@ -332,11 +446,19 @@ impl App {
         row![
             text(label).size(13).color(t.text_muted).width(130),
             slider(range, value, on).step(step).on_release(Msg::Commit),
-            text(format!("{}{}", if step < 1.0 { format!("{value:.2}") } else { format!("{value:.0}") }, unit))
-                .size(13)
-                .color(t.text)
-                .width(56)
-                .align_x(iced::alignment::Horizontal::Right),
+            text(format!(
+                "{}{}",
+                if step < 1.0 {
+                    format!("{value:.2}")
+                } else {
+                    format!("{value:.0}")
+                },
+                unit
+            ))
+            .size(13)
+            .color(t.text)
+            .width(56)
+            .align_x(iced::alignment::Horizontal::Right),
         ]
         .spacing(14)
         .align_y(Alignment::Center)
@@ -347,7 +469,11 @@ impl App {
 fn parse(hex: &str) -> Color {
     let h = hex.trim_start_matches('#');
     let v = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(255) as f32 / 255.0;
-    if h.len() == 6 { Color::from_rgb(v(0), v(2), v(4)) } else { Color::WHITE }
+    if h.len() == 6 {
+        Color::from_rgb(v(0), v(2), v(4))
+    } else {
+        Color::WHITE
+    }
 }
 
 /// Атомарная запись с резервной копией: правка не должна оставлять битый конфиг.
@@ -378,7 +504,11 @@ fn find_wallpapers() -> Vec<PathBuf> {
         if let Ok(rd) = std::fs::read_dir(d) {
             for e in rd.flatten() {
                 let p = e.path();
-                let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
+                let ext = p
+                    .extension()
+                    .and_then(|x| x.to_str())
+                    .unwrap_or("")
+                    .to_lowercase();
                 if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") && !out.contains(&p) {
                     out.push(p);
                 }

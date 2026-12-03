@@ -10,7 +10,7 @@ A native Wayland desktop environment for Arch Linux, built with Rust.
 
 <br>
 
-![Version](https://img.shields.io/badge/version-0.2.7-9B78F5?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.3.0-9B78F5?style=flat-square)
 ![Status](https://img.shields.io/badge/status-early%20alpha-D97706?style=flat-square)
 ![Wayland](https://img.shields.io/badge/display-Wayland-38BDF8?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-Arch%20Linux-1793D1?style=flat-square)

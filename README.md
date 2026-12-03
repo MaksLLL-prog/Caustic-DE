@@ -14,7 +14,7 @@ A native Wayland desktop environment for Arch Linux, built with Rust.
 ![Status](https://img.shields.io/badge/status-early%20alpha-D97706?style=flat-square)
 ![Wayland](https://img.shields.io/badge/display-Wayland-38BDF8?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-Arch%20Linux-1793D1?style=flat-square)
-[![License](https://img.shields.io/badge/license-GPL--3.0-4b9b80?style=flat-square)](LICENSE)
+![License](https://img.shields.io/badge/license-GPL--3.0-4b9b80?style=flat-square)
 
 <br>
 
@@ -25,8 +25,6 @@ A native Wayland desktop environment for Arch Linux, built with Rust.
 [Issues](https://github.com/MaksLLL-prog/Caustic-DE/issues)
 
 </div>
-
-<br>
 
 <p align="center">
   <img width="100%" alt="Caustic DE desktop" src="https://github.com/user-attachments/assets/9d61dcb3-b728-49fd-8c2f-6c3915ac4c16" />
@@ -50,21 +48,57 @@ It does not rely on an existing desktop environment. Instead, it builds its own 
 | **02 — Convenient** | Clear controls, accessible settings, and a unified workspace. |
 | **03 — Beautiful** | Consistent geometry, restrained effects, and smooth visual interactions. |
 
+## What's new in v0.3.0
+
+Version **0.3.0** focuses on a more integrated desktop experience, with improvements to application discovery, window management, system controls, input handling, and rendering.
+
+- **Dynamic Dock** — automatically discovers running applications, displays Papirus icons, and tracks live processes.
+- **Compositor App Registry** — tracks application processes through `/proc`, including applications that remain running without open windows.
+- **Smarter Dock Actions** — focuses existing windows, switches workspaces, launches applications, or re-runs commands for existing processes.
+- **Active Application in Top Panel** — displays the active application name in bold alongside its window title.
+- **Expanded Control Center** — adds Wi-Fi, Bluetooth, Display, and Sound controls, with outside-click dismissal.
+- **Improved Window Bounds** — maximize and fullscreen respect the available work area below the top panel.
+- **Polite Window Closing** — normal close requests no longer trigger an automatic kill timer; a second close-button click forcefully terminates an unresponsive client.
+- **Input Reliability** — fixes stuck `Super` modifier state and related keyboard input issues.
+- **Rendering Improvements** — disables OpenGL dithering, improves text sampling, and fixes rounded-corner artifacts.
+- **Settings Refinements** — improves card contrast and visual consistency in dark and light themes.
+
+---
+
 ## Desktop experience
 
 Caustic is built around a shared visual language and a desktop shell designed to keep everyday interactions simple.
 
 ### Workspace
 
-- **Top panel** — application launcher, workspace navigation, clock, and system indicators.
-- **Control Center** — audio controls, appearance settings, screen lock, Wi-Fi, battery status, and shortcuts.
-- **Bottom dock** — quick access to applications and system utilities.
-- **Workspaces** — clickable and scrollable workspace indicators.
+- **Top panel** — application launcher, active application name and window title, workspace navigation, clock, and system indicators.
+- **Control Center** — Wi-Fi, Bluetooth, Display, Sound, appearance settings, screen lock, and system information.
+- **Dynamic dock** — pinned applications and automatically discovered running applications.
+- **Workspaces** — clickable and scrollable workspace indicators, with automatic workspace switching when focusing an application.
 - **Window decorations** — custom titlebars, rounded corners, focus highlights, and window controls.
 
 <p align="center">
   <img width="100%" alt="Caustic DE workspace" src="https://github.com/user-attachments/assets/4c7b986d-718a-4c77-9400-3e8239ba3cc1" />
 </p>
+
+### Dynamic Dock
+
+The dock combines pinned applications with automatically discovered running processes.
+
+- **Papirus icons** — application icons are resolved using their `app_id`.
+- **Live process tracking** — running applications remain visible even after all their windows are closed.
+- **Automatic cleanup** — unpinned applications disappear when their processes exit.
+- **Window awareness** — clicking an application focuses its existing window and switches to the appropriate workspace.
+- **Smart launching** — applications without a running process are launched normally.
+- **Re-launch support** — applications that are still running without windows can be started again through their command.
+
+The compositor maintains an application registry using `/proc`. For each window with an `app_id`, it records the client PID and command line. Entries remain available while the corresponding process is running and are removed automatically after it exits.
+
+### Top panel
+
+The top panel provides a compact overview of the current desktop state.
+
+Its left side displays the active application name in **bold**, followed by the active window title. Workspace navigation and system indicators remain accessible from the panel.
 
 ### Appearance
 
@@ -76,10 +110,26 @@ The interface uses restrained geometry, depth, and configurable visual effects.
 - PNG, JPEG, and WebP wallpapers.
 - Animated GLSL caustic shaders.
 - Translucent surfaces, background blur, and specular highlights.
+- Pixel-aligned title text with dedicated textures.
 
 <p align="center">
   <img width="100%" alt="Caustic DE appearance" src="https://github.com/user-attachments/assets/3acdb7b3-6036-4f5d-8360-d47c1a6eff21" />
 </p>
+
+### Control Center
+
+The Control Center provides quick access to common system controls without taking keyboard focus away from the active application.
+
+Available sections include:
+
+- **Wi-Fi** — wireless network controls.
+- **Bluetooth** — Bluetooth controls.
+- **Display** — display-related settings.
+- **Sound** — audio controls.
+- **Appearance** — visual settings and theme controls.
+- **System** — battery status and other system information.
+
+The Control Center is displayed above an invisible fullscreen backdrop. Clicking anywhere outside the panel closes it.
 
 ### Application discovery
 
@@ -95,7 +145,7 @@ Applications are discovered by role. Terminal-based utilities can be opened in a
 
 `caustic-comp` is Caustic's compositor, written in Rust and powered by [Smithay](https://github.com/Smithay/smithay).
 
-It manages display backends, window composition, workspaces, input, and graphical effects.
+It manages display backends, window composition, workspaces, input, process tracking, and graphical effects.
 
 | Display & hardware | Development & testing |
 |:--|:--|
@@ -106,6 +156,16 @@ It manages display backends, window composition, workspaces, input, and graphica
 | VRR / Adaptive Sync | Fullscreen mode by default |
 | 120 Hz / 144 Hz configurations | |
 
+### Window management
+
+Window geometry is managed with respect to the available work area.
+
+- Maximize and fullscreen respect the space below the top panel.
+- Previous window geometry is restored when leaving maximized mode.
+- Dragging and resizing prevent windows from moving above the panel.
+- Window focus can be restored across workspaces.
+- Unresponsive clients can be forcefully terminated through a second close-button click.
+
 ### GPU rendering
 
 Caustic uses OpenGL and custom GLSL shaders for its graphical pipeline.
@@ -115,6 +175,9 @@ Caustic uses OpenGL and custom GLSL shaders for its graphical pipeline.
 - Dual-Kawase blur for the lock screen.
 - Specular highlights.
 - Rounded surfaces and subtle borders.
+- `GL_DITHER` disabled across rendering passes to eliminate unwanted dithering artifacts.
+- Pixel-aligned title textures with nearest-neighbor sampling.
+- Inward corner background patches to prevent light rims along rounded window corners.
 
 ### Screen capture
 
@@ -130,6 +193,16 @@ Caustic implements a native Wayland session lock using `ext-session-lock-v1`.
 - Dedicated lock screen.
 - PAM authentication.
 - Dual-Kawase background blur.
+
+### Input and window closing
+
+Caustic uses explicit close requests instead of automatically terminating unresponsive applications.
+
+- `Super + Q` sends a polite close request.
+- Clicking `✕` sends a polite close request.
+- Clicking `✕` a second time forcefully terminates an unresponsive client.
+- No automatic three-second kill timer.
+- Stuck `Super` modifier state is released before subsequent keyboard input when necessary.
 
 ### Keyboard & mouse
 
@@ -190,8 +263,8 @@ Caustic is organized as a modular Rust workspace. Its components communicate thr
 
 | Component | Responsibility |
 |:--|:--|
-| `caustic-comp` | Wayland compositor, display backends, window management, workspaces, and rendering |
-| `caustic-shell` | Top panel, workspace indicators, dock, Control Center, and system indicators |
+| `caustic-comp` | Wayland compositor, display backends, window management, workspaces, rendering, and process registry |
+| `caustic-shell` | Top panel, workspace indicators, dynamic dock, Control Center, and system indicators |
 | `caustic-settings` | Graphical settings for appearance, wallpaper, and shell |
 | `causticctl` | Command-line control utility and screen capture controls |
 
@@ -212,6 +285,7 @@ Caustic is organized as a modular Rust workspace. Its components communicate thr
 | [PAM](https://github.com/linux-pam/linux-pam) | Session authentication |
 | [TOML](https://toml.io/) | Configuration format |
 | Unix Domain Sockets | Inter-component communication |
+| `/proc` | Application process discovery and tracking |
 
 </details>
 
@@ -283,19 +357,19 @@ makepkg -si
 ## Development status
 
 <p>
-  <img src="https://img.shields.io/badge/Release-v0.2.7-9B78F5?style=flat-square" alt="v0.2.7">
-  <img src="https://img.shields.io/badge/Stage-Early%20Alpha-D97706?style=flat-square" alt="Early Alpha">
+  <img src="https://img.shields.io/badge/Release-v0.3.0-9B78F5?style=flat-square" alt="Release v0.3.0" />
+  <img src="https://img.shields.io/badge/Stage-Early%20Alpha-D97706?style=flat-square" alt="Early Alpha" />
 </p>
 
 Caustic DE is an experimental project under active development. It is **not yet ready for daily-driver use**. Some functionality remains incomplete, and bugs or unexpected behavior are to be expected.
 
-Current development is focused on improving the reliability and consistency of the existing desktop experience.
+Current development is focused on improving the reliability, consistency, and integration of the desktop experience.
 
 Follow the project:
 
-- **[Devlog](https://caustic-website-omega.vercel.app/en/devlog)** — development updates and technical notes.
-- **[Roadmap](https://caustic-website-omega.vercel.app/en/roadmap)** — completed milestones and upcoming work.
-- **[Documentation](https://caustic-website-omega.vercel.app/en/documentation)** — setup, shortcuts, configuration, and troubleshooting.
+- [**Devlog**](https://caustic-website-omega.vercel.app/en/devlog) — development updates and technical notes.
+- [**Roadmap**](https://caustic-website-omega.vercel.app/en/roadmap) — completed milestones and upcoming work.
+- [**Documentation**](https://caustic-website-omega.vercel.app/en/documentation) — setup, shortcuts, configuration, and troubleshooting.
 
 For bug reports and feature requests, visit [GitHub Issues](https://github.com/MaksLLL-prog/Caustic-DE/issues).
 
@@ -338,17 +412,18 @@ A different approach to the Linux desktop.
 [GitHub](https://github.com/MaksLLL-prog/Caustic-DE) ·
 [Issues](https://github.com/MaksLLL-prog/Caustic-DE/issues)
 
+<br>
 
 <sub>Built with</sub>
 
 <p>
-  <a href="https://www.rust-lang.org/"><img src="https://cdn.simpleicons.org/rust/DEA584" width="26" alt="Rust"></a>
+  <a href="https://www.rust-lang.org/"><img src="https://cdn.simpleicons.org/rust/DEA584" width="26" alt="Rust" /></a>
   &nbsp;&nbsp;
-  <a href="https://wayland.freedesktop.org/"><img src="https://cdn.simpleicons.org/wayland/FFBC00" width="26" alt="Wayland"></a>
+  <a href="https://wayland.freedesktop.org/"><img src="https://cdn.simpleicons.org/wayland/FFBC00" width="26" alt="Wayland" /></a>
   &nbsp;&nbsp;
-  <a href="https://archlinux.org/"><img src="https://cdn.simpleicons.org/archlinux/1793D1" width="26" alt="Arch Linux"></a>
+  <a href="https://archlinux.org/"><img src="https://cdn.simpleicons.org/archlinux/1793D1" width="26" alt="Arch Linux" /></a>
   &nbsp;&nbsp;
-  <a href="https://www.opengl.org/"><img src="https://cdn.simpleicons.org/opengl/5586A4" width="26" alt="OpenGL"></a>
+  <a href="https://www.opengl.org/"><img src="https://cdn.simpleicons.org/opengl/5586A4" width="26" alt="OpenGL" /></a>
 </p>
 
 </div>
